@@ -1,27 +1,55 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, IS_DEMO } from './lib/supabase';
 import { supabaseBackend, type Backend } from './lib/backend';
-import { demoBackend, DEMO_PROFILE_ID } from './lib/demo';
 import { AppProvider, useApp } from './lib/store';
 import type { AppData, Profile, TaskView } from './lib/types';
 import { addDays, formatWeekLabel, getMonday } from './lib/logic';
 import { Avatar, Icon, titleOf } from './components/ui';
 import { TaskModal, type TaskDraft } from './components/TaskModal';
 import { Dashboard, Members, Team, type PageProps } from './pages/Lists';
-import { Perf } from './pages/Perf';
-import { Report } from './pages/Report';
-import { Evaluation } from './pages/Evaluation';
-import { MyKpi } from './pages/MyKpi';
-import { Meetings } from './pages/Meetings';
 import { InstallButton } from './components/InstallButton';
-import { Admin } from './pages/Admin';
 import { Login } from './pages/Login';
+
+/**
+ * 처음 보이는 화면(대시보드·팀원별 업무·팀 합본)만 함께 받고, 나머지 메뉴는 누를 때 받는다 (2026-11 점검).
+ * 새 버전을 올린 뒤 예전 화면을 열어 둔 채 다른 메뉴를 누르면 예전 파일이 없어 받기에 실패할 수 있다 —
+ * 그때는 한 번만 새로고침해 새 버전을 받는다.
+ */
+function lazyPart<T>(load: () => Promise<T>): () => Promise<T> {
+  const KEY = 'tt.chunkReloadedAt';
+  return async () => {
+    try {
+      const mod = await load();
+      try { sessionStorage.removeItem(KEY); } catch { /* 저장이 막힌 브라우저 */ }
+      return mod;
+    } catch (err) {
+      let last = 0;
+      try { last = Number(sessionStorage.getItem(KEY) ?? 0); } catch { /* 저장이 막힌 브라우저 */ }
+      // 방금 새로고침했는데도 실패하면 반복하지 않는다 (통신 장애 등)
+      if (Date.now() - last > 30_000) {
+        try { sessionStorage.setItem(KEY, String(Date.now())); } catch { /* 저장이 막힌 브라우저 */ }
+        location.reload();
+        return new Promise<T>(() => {}); // 새로고침되는 동안 "불러오는 중"을 유지
+      }
+      throw err;
+    }
+  };
+}
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType<PageProps>>>, name: K) =>
+  lazy(lazyPart(() => load().then(m => ({ default: m[name] }))));
+
+const Perf = page(() => import('./pages/Perf'), 'Perf');
+const Report = page(() => import('./pages/Report'), 'Report');
+const Evaluation = page(() => import('./pages/Evaluation'), 'Evaluation');
+const MyKpi = page(() => import('./pages/MyKpi'), 'MyKpi');
+const Meetings = page(() => import('./pages/Meetings'), 'Meetings');
+const Admin = page(() => import('./pages/Admin'), 'Admin');
 
 // 위클리 브리핑은 2026-10 사용자 결정으로 제거 (우선순위·칸별 메모 사용 0건, 대시보드가 같은 역할). 화면은 git 기록에 남아 있음
 type PageId = 'dashboard' | 'members' | 'team' | 'meetings' | 'perf' | 'report' | 'mykpi' | 'eval' | 'admin';
 // viewer: 조회 권한(대표님)에게도 보이는 메뉴 (2026-11 사용자 결정: 대시보드·팀원별 업무·팀 합본·회의록·성과 리포트)
-const PAGES: { id: PageId; label: string; icon: ReactNode; week?: boolean; lead?: boolean; viewer?: boolean; group: string; C: (p: PageProps) => ReactNode }[] = [
+const PAGES: { id: PageId; label: string; icon: ReactNode; week?: boolean; lead?: boolean; viewer?: boolean; group: string; C: ComponentType<PageProps> }[] = [
   { id: 'dashboard', label: '대시보드', icon: Icon.dash, viewer: true, group: '업무', C: Dashboard },
   { id: 'members', label: '팀원별 업무', icon: Icon.user, viewer: true, group: '업무', C: Members },
   { id: 'team', label: '팀 합본', icon: Icon.team, week: true, viewer: true, group: '업무', C: Team },
@@ -39,11 +67,16 @@ export default function App() {
   const onToast = useCallback((m: string) => setToast(m), []);
   return (
     <>
-      {IS_DEMO ? <Loader backend={demoBackend} meId={DEMO_PROFILE_ID} onToast={onToast} /> : <AuthGate onToast={onToast} />}
+      {IS_DEMO ? <Suspense fallback={<Splash />}><DemoApp onToast={onToast} /></Suspense> : <AuthGate onToast={onToast} />}
       {toast && <div className="toast">{toast}</div>}
     </>
   );
 }
+
+// 예시 데이터(?demo)는 실제 사용 때는 받지 않는다
+const DemoApp = lazy(lazyPart(() => import('./lib/demo').then(m => ({
+  default: ({ onToast }: { onToast: (m: string) => void }) => <Loader backend={m.demoBackend} meId={m.DEMO_PROFILE_ID} onToast={onToast} />,
+}))));
 
 function AuthGate({ onToast }: { onToast: (m: string) => void }) {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -164,7 +197,9 @@ function Shell({ me }: { me: Profile }) {
           ))}
         </nav>
       </header>
-      <main className="content"><current.C {...props} /></main>
+      <main className="content">
+        <Suspense fallback={<div className="muted" style={{ padding: 24 }}>불러오는 중…</div>}><current.C {...props} /></Suspense>
+      </main>
       {draft && <TaskModal draft={draft} onClose={() => setDraft(null)} />}
     </div>
   );
