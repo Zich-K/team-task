@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
 import type { Meeting, MeetingItem, TaskView } from '../lib/types';
 import { fmtYM, normTitle, parseDate } from '../lib/logic';
@@ -53,7 +53,11 @@ export function Meetings({ search, onEdit }: PageProps) {
   }
   if (open) {
     return <MeetingView m={open} onBack={() => setOpenId(null)} onEditTask={onEdit}
-      onEditMeeting={() => setDraft({ m: { ...open }, items: itemsOf(open.id) })}
+      // 업무로 등록된 할 일은 담당·마감을 업무의 지금 값으로 연다 (업무 쪽에서 바꾼 것이 회의록 수정 화면에도 그대로 보이게)
+      onEditMeeting={() => setDraft({ m: { ...open }, items: itemsOf(open.id).map(i => {
+        const t = data.tasks.find(x => x.id === i.task_id);
+        return t ? { ...i, assignee_id: t.assignee_id, due_date: t.end_date } : i;
+      }) })}
       onNext={() => startNew(open)} />;
   }
 
@@ -131,7 +135,7 @@ function PrevItems({ m }: { m: Partial<Meeting> }) {
       {items.map(({ i, t, late, done }) => (
         <div key={i.id} className={`mt-prev${late ? ' late' : ''}`}>
           <span>{done ? '✓' : late ? '!' : '·'}</span>
-          <span style={{ flex: 1 }}>{i.content} <span className="muted">· {name(i.assignee_id)}{i.due_date ? ` · ${fmtYM(i.due_date)}` : ''}{late ? ' · 마감 지남' : ''}</span></span>
+          <span style={{ flex: 1 }}>{i.content} <span className="muted">· {name(t ? t.assignee_id : i.assignee_id)}{(t ? t.end_date : i.due_date) ? ` · ${fmtYM(t ? t.end_date : i.due_date)}` : ''}{late ? ' · 마감 지남' : ''}</span></span>
           {t && <StatusPicker t={t} />}
         </div>
       ))}
@@ -174,8 +178,9 @@ function MeetingView({ m, onBack, onEditMeeting, onNext, onEditTask }: {
         {items.map(({ i, t, late }) => (
           <div key={i.id} className={`mt-item${late ? ' late' : ''}`}>
             <span className="mt-item-c" onClick={() => t && onEditTask(t)} style={{ cursor: t ? 'pointer' : 'default' }}>{i.content}</span>
-            <span className="small">{name(i.assignee_id) || <span className="muted">담당 미정</span>}</span>
-            <span className={`small${late ? ' late-t' : ' muted'}`}>{i.due_date ? fmtYM(i.due_date) : '마감 없음'}</span>
+            {/* 업무로 등록된 할 일은 담당·마감을 업무의 지금 값으로 보여 준다 (지연 표시와 같은 기준) */}
+            <span className="small">{name(t ? t.assignee_id : i.assignee_id) || <span className="muted">담당 미정</span>}</span>
+            <span className={`small${late ? ' late-t' : ' muted'}`}>{(t ? t.end_date : i.due_date) ? fmtYM(t ? t.end_date : i.due_date) : '마감 없음'}</span>
             <span>{t ? <StatusPicker t={t} /> : <span className="small muted">업무 미등록</span>}</span>
           </div>
         ))}
@@ -229,17 +234,36 @@ function MeetingForm({ draft, initialItems, onClose, onEditTask }: {
     try { localStorage.setItem(localKey(m.id), JSON.stringify({ m, items, groupText, at: new Date().toISOString() })); } catch { /* 저장 공간 없음: 무시 */ }
   }, [snapshot]);
 
+  // 저장은 한 번에 하나씩만 한다.
+  // 자동 임시 저장이 도는 순간 [저장]을 누르면 새 회의록이 두 건 생길 수 있었다 —
+  // 진행 중인 자동 저장이 끝나기를 기다렸다가, 그때 정해진 회의록에 이어서 저장한다.
+  const idRef = useRef(draft.id);          // 지금까지 저장된 회의록 id (화면 갱신을 기다리지 않고 바로 쓴다)
+  const autoRef = useRef<Promise<void> | null>(null);
+  const savingRef = useRef(false);         // 버튼을 연달아 눌러도 한 번만
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  /** 이미 저장된 회의록이면 그 id (아직 없으면 id 칸 자체를 넣지 않는다 → 새로 만든다) */
+  const savedId = () => { const id = idRef.current ?? m.id; return id ? { id } : {}; };
+
   useEffect(() => {
     if (!dirty || isFinal || restore || !m.title.trim() || busy) return;
-    const timer = setTimeout(async () => {
-      try {
-        const id = await saveMeeting({ ...m, title: m.title.trim(), group_id: groupIdOf() }, items, { draft: true, quiet: true });
-        if (!m.id) { try { localStorage.removeItem(localKey()); } catch { /* */ } }
-        setM(x => ({ ...x, id, status: 'draft' }));
-        setSavedSnap(JSON.stringify({ m: { ...m, id, status: 'draft' }, items, groupText }));
-        try { localStorage.removeItem(localKey(id)); } catch { /* */ }
-        setAutoAt(new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));
-      } catch { /* 다음 입력 때 다시 시도 */ }
+    const timer = setTimeout(() => {
+      if (savingRef.current || autoRef.current) return;
+      const job = (async () => {
+        try {
+          const had = idRef.current;
+          const id = await saveMeeting({ ...m, ...savedId(),title: m.title.trim(), group_id: groupIdOf() }, items, { draft: true, quiet: true });
+          idRef.current = id;
+          if (!had) { try { localStorage.removeItem(localKey()); } catch { /* */ } }
+          try { localStorage.removeItem(localKey(id)); } catch { /* */ }
+          if (!alive.current) return;
+          setM(x => ({ ...x, id, status: x.status === 'final' ? 'final' : 'draft' }));
+          setSavedSnap(JSON.stringify({ m: { ...m, id, status: 'draft' }, items, groupText }));
+          setAutoAt(new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));
+        } catch { /* 다음 입력 때 다시 시도 */ }
+      })();
+      autoRef.current = job;
+      job.finally(() => { if (autoRef.current === job) autoRef.current = null; });
     }, 5000);
     return () => clearTimeout(timer);
   }, [snapshot, restore, busy]);
@@ -247,33 +271,48 @@ function MeetingForm({ draft, initialItems, onClose, onEditTask }: {
   const clearLocal = (id?: string) => { try { localStorage.removeItem(localKey(id)); localStorage.removeItem(localKey()); } catch { /* */ } };
 
   async function save() {
+    if (savingRef.current) return;
     if (!m.title.trim()) { setErr('회의 제목을 입력해주세요'); return; }
     const filled = items.filter(i => i.content.trim());
     if (!lines(m.decisions || '').length && !filled.length) { setErr('결정 사항이나 할 일 중 하나는 적어주세요'); return; }
+    savingRef.current = true;
     setBusy(true);
     try {
-      const id = await saveMeeting({ ...m, title: m.title.trim(), group_id: groupIdOf() }, filled);
+      await autoRef.current;
+      const id = await saveMeeting({ ...m, ...savedId(),title: m.title.trim(), group_id: groupIdOf() }, filled);
       clearLocal(id);
       onClose(id);
-    } catch { setBusy(false); }
+    } catch (e: any) {
+      // 중간에 실패: 이미 업무로 등록된 할 일은 연결을 받아 둔다 (다시 저장해도 같은 업무가 또 생기지 않게)
+      if (e?.meetingId) { idRef.current = e.meetingId; setM(x => ({ ...x, id: e.meetingId, status: x.status === 'final' ? 'final' : 'draft' })); }
+      if (Array.isArray(e?.items) && e.items.length) setItems(e.items);
+      savingRef.current = false;
+      setBusy(false);
+    }
   }
 
   async function saveDraft() {
+    if (savingRef.current) return;
     if (!m.title.trim()) { setErr('임시 저장하려면 회의 제목을 입력해주세요'); return; }
+    savingRef.current = true;
     setBusy(true);
     try {
-      const id = await saveMeeting({ ...m, title: m.title.trim(), group_id: groupIdOf() }, items, { draft: true });
+      await autoRef.current;
+      const id = await saveMeeting({ ...m, ...savedId(),title: m.title.trim(), group_id: groupIdOf() }, items, { draft: true });
+      idRef.current = id;
       clearLocal(id);
       setM(x => ({ ...x, id, status: 'draft' }));
       setSavedSnap(JSON.stringify({ m: { ...m, id, status: 'draft' }, items, groupText }));
-    } finally { setBusy(false); }
+    } catch { /* 실패 안내는 저장하는 쪽에서 띄운다 */ } finally { savingRef.current = false; setBusy(false); }
   }
 
   async function remove() {
-    if (!m.id) { clearLocal(); onClose(); return; }
+    const id = idRef.current ?? m.id;
+    if (!id) { clearLocal(); onClose(); return; }
     if (!confirm(`「${m.title}」 회의록을 삭제할까요?${isFinal ? '\n이미 업무로 등록된 할 일은 지워지지 않고 남습니다.' : ''}`)) return;
-    await deleteMeeting(m.id);
-    clearLocal(m.id);
+    try { await autoRef.current; } catch { /* */ }
+    await deleteMeeting(id);
+    clearLocal(id);
     onClose();
   }
 

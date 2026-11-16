@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getMonday, getWeekNum, normTitle, similarity, taskInWeek, isLongRunning } from './logic';
+import { getMonday, getWeekNum, normTitle, similarity, taskInWeek, isLongRunning, isRecentlyModified, toISODate, workingDaysBetween } from './logic';
 import type { Task } from './types';
 
 const task = (p: Partial<Task>): Task => ({
@@ -31,6 +31,22 @@ describe('기존 규칙 유지', () => {
     expect(isLongRunning(task({ start_date: '2026-10-01' }), now)).toBe(true);
     expect(isLongRunning(task({ start_date: '2026-10-02' }), now)).toBe(false);
     expect(isLongRunning(task({ start_date: '2026-10-01', status: '완료' }), now)).toBe(false);
+  });
+});
+
+describe('2026-11 점검에서 고친 것', () => {
+  it('최근 수정 판정: 중간에 멈춰 세어도 끝까지 센 것과 결과가 같다', () => {
+    const holidays = new Set(['2026-10-09']);
+    const now = new Date(2026, 9, 15, 10);
+    for (let back = 0; back <= 40; back++) {
+      const mod = new Date(2026, 9, 15 - back, 14);
+      const t = task({ created_at: new Date(2026, 0, 1).toISOString(), updated_at: mod.toISOString() });
+      expect(isRecentlyModified(t, holidays, now)).toBe(workingDaysBetween(mod, now, holidays) <= 3);
+    }
+  });
+  it('오늘 날짜는 쓰는 사람의 시간 기준 (오전 9시 전에도 전날이 되지 않는다)', () => {
+    expect(toISODate(new Date(2026, 10, 16, 8, 30))).toBe('2026-11-16');
+    expect(toISODate(new Date(2026, 10, 16, 0, 5))).toBe('2026-11-16');
   });
 });
 

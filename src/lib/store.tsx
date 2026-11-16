@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { AppData, Profile, TaskView, ReportSettings, Kpi, KpiReview, Meeting, MeetingItem } from './types';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { AppData, Profile, Task, TaskView, ReportSettings, Kpi, KpiReview, Meeting, MeetingItem } from './types';
 import type { Backend, TaskInput } from './backend';
-import { toViews } from './logic';
+import { toISODate, toViews } from './logic';
 
 interface Ctx {
   backend: Backend;
@@ -61,18 +61,31 @@ export function AppProvider({ backend, initial, me, children, onToast }: {
   const holidays = useMemo(() => new Set(data.holidays), [data.holidays]);
   const profileName = useCallback((id: string | null) => raw.profiles.find(p => p.id === id)?.name || '', [raw.profiles]);
 
-  const reload = useCallback(async () => setData(await backend.loadAll()), [backend]);
+  // 여러 번 겹쳐 읽을 때는 가장 나중에 시작한 것만 화면에 반영한다 (먼저 시작한 느린 응답이 최신 내용을 덮지 않게)
+  const loadSeq = useRef(0);
+  const reload = useCallback(async () => {
+    const n = ++loadSeq.current;
+    const next = await backend.loadAll();
+    if (n === loadSeq.current) setData(next);
+  }, [backend]);
+  /** 저장 뒤 화면 새로 읽기. 읽기만 실패한 것은 저장 실패가 아니다 — false 를 돌려주고 호출한 쪽이 안내한다 */
+  const reloadSoft = useCallback(async () => {
+    try { await reload(); return true; } catch { return false; }
+  }, [reload]);
+  const STALE = ' · 화면을 새로 읽지 못했습니다. 새로고침해 주세요';
 
   const run = useCallback(async (fn: () => Promise<unknown>, ok?: string) => {
     try {
       await fn();
-      await reload();
-      if (ok) onToast(ok);
     } catch (e: any) {
       onToast('저장 실패: ' + (e?.message || e));
       throw e;
     }
-  }, [reload, onToast]);
+    // 저장은 끝났다. 여기서 실패로 알리면 다시 눌러 같은 내용이 두 번 들어간다
+    const fresh = await reloadSoft();
+    if (!fresh) onToast((ok || '✓ 저장되었습니다') + STALE);
+    else if (ok) onToast(ok);
+  }, [reloadSoft, onToast]);
 
   const ensureGroup = useCallback(async (title: string) => {
     const g = await backend.createGroup(title);
@@ -90,9 +103,16 @@ export function AppProvider({ backend, initial, me, children, onToast }: {
     isLead: me?.role === 'lead',
     canWrite: me?.role !== 'viewer',
     people: data.profiles.filter(p => p.active),
-    saveTask: (t, opts) => {
+    saveTask: async (t, opts) => {
+      // 바로 반영해 두고, 저장에 실패하면 원래 값으로 되돌린다
+      const before = t.id ? raw.tasks.find(x => x.id === t.id) : undefined;
       if (t.id) setData(d => ({ ...d, tasks: d.tasks.map(x => (x.id === t.id ? { ...x, ...t } : x)) }));
-      return run(() => backend.saveTask(t), opts?.quiet ? undefined : '✓ 저장되었습니다');
+      try {
+        await run(() => backend.saveTask(t), opts?.quiet ? undefined : '✓ 저장되었습니다');
+      } catch (e) {
+        if (before) setData(d => ({ ...d, tasks: d.tasks.map(x => (x.id === before.id ? before : x)) }));
+        throw e;
+      }
     },
     deleteTask: id => run(() => backend.deleteTask(id), '✓ 삭제되었습니다'),
     saveReportSettings: s => run(() => backend.saveReportSettings(s), '✓ 저장되었습니다'),
@@ -107,53 +127,69 @@ export function AppProvider({ backend, initial, me, children, onToast }: {
     saveMeeting: async (m, items, opts) => {
       // 임시 저장: 회의록·할 일만 보관하고 업무 등록은 하지 않는다
       if (opts?.draft) {
+        let draftId: string;
         try {
-          const id = await backend.upsertMeeting({ ...m, status: 'draft' });
-          await backend.replaceMeetingItems(id, items.filter(i => i.content.trim()).map(i => ({ ...i, content: i.content.trim() })));
-          await reload();
-          if (!opts.quiet) onToast('✓ 임시 저장했습니다 (할 일은 최종 저장 때 업무로 등록됩니다)');
-          return id;
+          draftId = await backend.upsertMeeting({ ...m, status: 'draft' });
+          await backend.replaceMeetingItems(draftId, items.filter(i => i.content.trim()).map(i => ({ ...i, content: i.content.trim() })));
         } catch (e: any) {
           if (!opts.quiet) onToast('임시 저장 실패: ' + (e?.message || e));
           throw e;
         }
+        const fresh = await reloadSoft();
+        if (!opts.quiet) onToast('✓ 임시 저장했습니다 (할 일은 최종 저장 때 업무로 등록됩니다)' + (fresh ? '' : STALE));
+        return draftId;
       }
+      // 최종 저장. 순서: ① 회의록 내용 → ② 할 일을 업무로 등록 → ③ 할 일 목록 → ④ '저장 완료'로 표시.
+      // '저장 완료' 표시(알림 메일이 나가는 시점)를 맨 끝에 둬서, 중간에 실패한 회의록이 완료로 남지 않게 한다.
+      const wasFinal = m.status === 'final';
+      const clean = items.filter(i => i.content.trim()).map(i => ({ ...i, content: i.content.trim() }));
+      const progress: MeetingItem[] = clean.map(i => ({ ...i })); // 업무로 등록되는 대로 task_id 가 채워진다
+      let id = m.id as string; // 새 회의록이면 아래 ①에서 정해진다
+      let made = 0;
       try {
-        const id = await backend.upsertMeeting({ ...m, status: 'final' });
+        id = await backend.upsertMeeting({ ...m, status: wasFinal ? 'final' : 'draft' });
         // 할 일의 메인 업무: 회의록의 메인 업무, 없으면 회의 제목으로 메인 업무를 만든다
         let groupId = m.group_id || null;
-        const needTask = items.some(i => i.content.trim() && i.assignee_id);
+        const needTask = clean.some(i => i.assignee_id && !i.task_id);
         if (!groupId && needTask) groupId = (await backend.createGroup(m.title)).id;
         const groupKpi = data.groups.find(g => g.id === groupId)?.kpi_id || null;
-        const day = (m.meeting_at || new Date().toISOString()).slice(0, 10);
-        const saved: MeetingItem[] = [];
-        for (const it of items) {
-          const content = it.content.trim();
-          if (!content) continue;
-          let taskId = it.task_id;
-          if (it.assignee_id && !taskId) {
+        // 시작일은 회의 날짜 (한국 시간 기준 — 오전 9시 전 회의가 전날로 들어가지 않게)
+        const day = toISODate(m.meeting_at ? new Date(m.meeting_at) : new Date());
+        for (let n = 0; n < clean.length; n++) {
+          const it = clean[n];
+          if (it.assignee_id && !it.task_id) {
             const t = await backend.saveTask({
-              group_id: groupId!, sub_title: content, title: content, assignee_id: it.assignee_id, status: '예정',
+              group_id: groupId!, sub_title: it.content, title: it.content, assignee_id: it.assignee_id, status: '예정',
               start_date: day, end_date: it.due_date, kpi_id: owns(it.assignee_id, groupKpi) ? groupKpi : null, priority: 2, note: `회의: ${m.title}`,
             });
-            taskId = t.id;
-          } else if (taskId) {
-            const t = data.tasks.find(x => x.id === taskId);
-            if (t && (t.sub_title !== content || t.assignee_id !== it.assignee_id || t.end_date !== it.due_date)) {
-              await backend.saveTask({ id: taskId, group_id: t.group_id, sub_title: content, title: content, assignee_id: it.assignee_id, end_date: it.due_date });
-            }
+            progress[n] = { ...it, task_id: t.id };
+            made++;
+          } else if (it.task_id) {
+            const t = data.tasks.find(x => x.id === it.task_id);
+            if (!t) continue;
+            // 이번에 회의록에서 실제로 고친 칸만 업무에 반영한다.
+            // (업무 쪽에서 따로 바꾼 마감일 등을, 회의록 메모만 고쳐 저장했다고 예전 값으로 되돌리지 않는다)
+            const was = it.id ? data.meetingItems.find(x => x.id === it.id) : undefined;
+            const patch: Partial<Task> = {};
+            const edited = <V,>(before: V | undefined, now: V, inTask: V) => (was ? before !== now : true) && inTask !== now;
+            if (edited(was?.content, it.content, t.sub_title)) { patch.sub_title = it.content; patch.title = it.content; }
+            if (edited(was?.assignee_id, it.assignee_id, t.assignee_id)) patch.assignee_id = it.assignee_id;
+            if (edited(was?.due_date, it.due_date, t.end_date)) patch.end_date = it.due_date;
+            if (Object.keys(patch).length) await backend.saveTask({ id: t.id, group_id: t.group_id, ...patch });
           }
-          saved.push({ ...it, content, task_id: taskId });
         }
-        await backend.replaceMeetingItems(id, saved);
-        await reload();
-        const made = saved.filter(s => s.task_id && !items.find(i => i.id === s.id && i.task_id)).length;
-        onToast(made ? `✓ 저장했습니다 · 할 일 ${made}건을 업무로 등록` : '✓ 저장했습니다');
-        return id;
+        await backend.replaceMeetingItems(id, progress);
+        if (!wasFinal) await backend.upsertMeeting({ id, title: m.title, status: 'final' });
       } catch (e: any) {
-        onToast('저장 실패: ' + (e?.message || e));
-        throw e;
+        // 이미 업무로 등록된 할 일은 회의록에 연결을 남겨 둔다 — 다시 저장할 때 같은 업무가 또 생기지 않게
+        if (id && made) { try { await backend.replaceMeetingItems(id, progress); } catch { /* 아래에서 화면에 돌려준다 */ } }
+        await reloadSoft();
+        onToast('저장 실패: ' + (e?.message || e) + (made ? ` (할 일 ${made}건은 이미 업무로 등록됨 — 다시 저장해도 중복되지 않습니다)` : ''));
+        throw Object.assign(e instanceof Error ? e : new Error(String(e?.message || e)), { meetingId: id, items: progress });
       }
+      const fresh = await reloadSoft();
+      onToast((made ? `✓ 저장했습니다 · 할 일 ${made}건을 업무로 등록` : '✓ 저장했습니다') + (fresh ? '' : STALE));
+      return id;
     },
     deleteMeeting: id => run(() => backend.deleteMeeting(id), '회의록을 삭제했습니다 (등록된 업무는 그대로 남습니다)'),
     // 비어 있는 업무 채우기는 그 KPI 의 담당자 업무에만

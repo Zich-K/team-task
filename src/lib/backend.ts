@@ -47,11 +47,11 @@ export interface Backend {
   taskHistory(taskId: string): Promise<{ changed_at: string; changed_by: string | null; before: unknown; after: unknown }[]>;
 }
 
-async function all<T>(table: string, filter?: (q: any) => any): Promise<T[]> {
+async function all<T>(table: string, filter?: (q: any) => any, columns = '*'): Promise<T[]> {
   const out: T[] = [];
   const size = 1000;
   for (let from = 0; ; from += size) {
-    let q = supabase.from(table).select('*').range(from, from + size - 1);
+    let q = supabase.from(table).select(columns).range(from, from + size - 1);
     if (filter) q = filter(q);
     const { data, error } = await q;
     if (error) throw error;
@@ -68,16 +68,20 @@ const must = <T>(r: { data: T | null; error: any }): T => {
 const TASK_FIELDS = ['group_id', 'sub_title', 'title', 'assignee_id', 'status', 'start_date', 'end_date',
   'note', 'block_note', 'priority', 'kpi_id'] as const;
 const pickTask = (t: TaskInput) => Object.fromEntries(TASK_FIELDS.filter(k => k in t).map(k => [k, (t as any)[k]]));
+/** 화면에서 쓰는 업무 칸 (types.ts 의 Task 와 같다) */
+const TASK_COLUMNS = 'id, legacy_id, group_id, sub_title, title, assignee_id, status, start_date, end_date, note, block_note, priority, kpi_id, completed_at, created_at, updated_at, deleted_at';
 
 export const supabaseBackend: Backend = {
   async loadAll() {
-    const [profiles, groups, kpis, kpiOwners, tasks, events, holidays, settings, reviews, meetings, meetingItems] = await Promise.all([
+    // 화면에서 쓰는 것만 읽는다 (저장할 때마다 다시 읽으므로 가볍게):
+    // 업무의 '시트 원본 보관' 칸(legacy)은 화면에서 쓰지 않고, 일정(calendar_events)은 새 사이트에 화면이 없다 — DB 에는 그대로 있다
+    const [profiles, groups, kpis, kpiOwners, tasks, holidays, settings, reviews, meetings, meetingItems] = await Promise.all([
       all<Profile>('profiles', q => q.order('sort_order')),
       all<TaskGroup>('task_groups', q => q.is('merged_into', null)),
       all<Kpi>('kpis', q => q.order('sort_order')),
       all<KpiOwner>('kpi_owners'),
-      all<Task>('tasks', q => q.is('deleted_at', null).order('created_at')),
-      all<any>('calendar_events', q => q.is('deleted_at', null)),
+      // 등록 시각이 같은 업무끼리도 순서가 흔들리지 않게 id 로 한 번 더 정렬 (1,000건 넘어 나눠 읽을 때 빠지거나 겹치지 않도록)
+      all<Task>('tasks', q => q.is('deleted_at', null).order('created_at').order('id'), TASK_COLUMNS),
       all<{ day: string }>('holidays'),
       all<{ key: string; value: any }>('app_settings', q => q.eq('key', 'report_settings')),
       all<KpiReview>('kpi_reviews'),
@@ -86,7 +90,7 @@ export const supabaseBackend: Backend = {
     ]);
     const rs = settings[0]?.value || {};
     return {
-      profiles, groups, kpis, kpiOwners, tasks, events, reviews, meetings, meetingItems,
+      profiles, groups, kpis, kpiOwners, tasks, events: [], reviews, meetings, meetingItems,
       holidays: holidays.map(h => h.day),
       reportSettings: { last: rs.last || {}, this: rs.this || {} },
     };

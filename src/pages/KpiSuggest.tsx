@@ -12,7 +12,7 @@ interface Suggestion { groupId: string; title: string; kpiId: string; linked: nu
  * 이미 다른 KPI 가 지정된 업무는 건드리지 않는다. 팀원은 본인 업무만 보인다.
  */
 export function KpiSuggest() {
-  const { data, views, isLead, me, linkTasks, kpisOf } = useApp();
+  const { data, views, isLead, me, linkTasks, kpisOf, backend, reload, toast } = useApp();
   const [skip, setSkip] = useState<Set<string>>(new Set());
   const [off, setOff] = useState<Set<string>>(new Set());
   const kpi = (id: string) => data.kpis.find(k => k.id === id);
@@ -46,7 +46,17 @@ export function KpiSuggest() {
     if (!confirm(`제안 ${total}건을 모두 연결할까요? (이미 다른 KPI 가 있는 업무는 바뀌지 않습니다)`)) return;
     const byKpi = new Map<string, string[]>();
     live.forEach(s => byKpi.set(s.kpiId, [...(byKpi.get(s.kpiId) || []), ...chosen(s).map(t => t.id)]));
-    for (const [k, ids] of byKpi) await linkTasks(ids, k);
+    // 모두 연결한 뒤 화면은 한 번만 새로 읽는다 (KPI 마다 새로 읽으며 기다리지 않게)
+    const n = total;
+    try {
+      for (const [k, ids] of byKpi) await backend.linkTasks(ids, k);
+    } catch (e: any) {
+      toast('저장 실패: ' + (e?.message || e));
+      await reload().catch(() => {});
+      return;
+    }
+    try { await reload(); toast(`✓ ${n}건을 연결했습니다`); }
+    catch { toast(`✓ ${n}건을 연결했습니다 · 화면을 새로 읽지 못했습니다. 새로고침해 주세요`); }
   }
 
   return (

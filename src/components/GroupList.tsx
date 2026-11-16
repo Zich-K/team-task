@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
 import { STATUSES, type Status, type TaskView } from '../lib/types';
-import { calcMain, fmtYM, getTaskWeekNum, groupByMain, parseDate, rowKind } from '../lib/logic';
+import { calcMain, fmtYM, getTaskWeekNum, groupByMain, parseDate, rowKind, toISODate } from '../lib/logic';
 import { Popover, StatusBadge, Who } from './ui';
 
 /** 상태 배지를 누르면 바로 바꿀 수 있는 메뉴 */
@@ -86,7 +86,8 @@ function QuickAdd({ groupId, mainTitle, defaultAssignee, onDetail, onClose }: {
     try {
       await saveTask({
         group_id: groupId, sub_title: name, title: name, assignee_id: who || null, status: '예정',
-        start_date: new Date().toISOString().slice(0, 10), end_date: due || null,
+        // 오늘 날짜 (한국 시간 기준 — 오전 9시 전에 넣어도 전날로 들어가지 않게)
+        start_date: toISODate(new Date()), end_date: due || null,
         kpi_id: groupKpi && kpisOf(who).has(groupKpi) ? groupKpi : null, priority: 2,
       });
       setSub('');
@@ -134,10 +135,20 @@ export function GroupList({ tasks, showMember = true, onEdit, empty = '해당하
     return { main, subs, info, late, active: !info.allDone };
   }).sort((a, b) => Number(b.active) - Number(a.active) || b.late - a.late || (b.info.end || '').localeCompare(a.info.end || '')), [tasks]);
 
+  // 펼침 상태: 처음 나타난 묶음은 기본값(진행 중이면 펼침)으로, 이미 보이던 묶음은 사용자가 접고 편 대로 둔다.
+  // (예전에는 묶음 '개수'가 바뀔 때만 다시 정해서, 개수가 같은 다른 사람으로 바꾸면 전부 접혀 보였다)
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const shown = useRef<{ mains: Set<string>; expandAll?: boolean }>({ mains: new Set() });
+  const mainsKey = groups.map(g => g.main).join('\n');
   useEffect(() => {
-    setOpen(new Set(groups.filter(g => expandAll || g.active).map(g => g.main)));
-  }, [groups.length, expandAll]);
+    const was = shown.current;
+    const reset = was.expandAll !== expandAll;
+    shown.current = { mains: new Set(groups.map(g => g.main)), expandAll };
+    setOpen(prev => new Set(groups
+      .filter(g => (!reset && was.mains.has(g.main) ? prev.has(g.main) : expandAll || g.active))
+      .map(g => g.main)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mainsKey, expandAll]);
 
   if (!groups.length) return <div className="empty">{empty}</div>;
   const toggle = (k: string) => setOpen(p => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; });

@@ -1,6 +1,7 @@
 import type { AppData, Status, TaskView } from './types';
 import { STATUSES } from './types';
 import type { useApp } from './store';
+import { toISODate } from './logic';
 
 type App = ReturnType<typeof useApp>;
 
@@ -32,7 +33,8 @@ export async function exportExcel(views: TaskView[], data: AppData) {
   const kpi = new Map(data.kpis.map(k => [k.id, k.title]));
   views.forEach(t => ws.addRow({
     id: t.legacy_id || t.id, mainTitle: t.mainTitle, subTitle: t.sub_title, title: t.title, member: t.member,
-    status: t.status, start: t.start_date || '', end: t.end_date || '', note: t.note, createdAt: t.created_at.slice(0, 10),
+    // 등록일은 한국 시간 기준 날짜 (오전 9시 전에 등록한 업무가 전날로 나오지 않게)
+    status: t.status, start: t.start_date || '', end: t.end_date || '', note: t.note, createdAt: toISODate(new Date(t.created_at)),
     priority: t.priority ?? '', blockNote: t.block_note, kpiId: t.kpi_id || '', kpi: kpi.get(t.kpi_id || '') || '',
   }));
   ws.getRow(1).font = { bold: true };
@@ -40,7 +42,7 @@ export async function exportExcel(views: TaskView[], data: AppData) {
   const buf = await wb.xlsx.writeBuffer();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  a.download = `팀업무_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  a.download = `팀업무_${toISODate(new Date())}.xlsx`;
   a.click();
   URL.revokeObjectURL(a.href);
 }

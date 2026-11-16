@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
 import type { ReportItemSetting, ReportPanelSettings, ReportSettings, TaskView } from '../lib/types';
 import { addDays, calcMain, fmtDate, fmtYM, formatWeekLabel, groupByMain, isLongRunning, normTitle, sundayOf, taskInWeek } from '../lib/logic';
@@ -41,14 +41,23 @@ export function Report({ monday }: PageProps) {
   const thisTasks = useMemo(() => views.filter(t => taskInWeek(t, monday)), [views, monday.getTime()]);
 
   const [rows, setRows] = useState<Record<Key, Row[]>>({ last: [], this: [] });
+  // 고르고 순서를 정하던 중(아직 저장 전)에 업무가 추가·수정돼 화면을 새로 읽어도, 정하던 선택·순서·강조는 그대로 둔다.
+  // 새로 생긴 메인 업무는 맨 아래에 붙는다. 주차를 바꾸거나 저장하면 저장된 설정 기준으로 돌아간다.
+  const editing = useRef(false);
+  const week = useRef(monday.getTime());
   useEffect(() => {
-    setRows({ last: buildRows(lastTasks, data.reportSettings.last), this: buildRows(thisTasks, data.reportSettings.this) });
+    if (week.current !== monday.getTime()) { week.current = monday.getTime(); editing.current = false; }
+    const keep = editing.current;
+    setRows(p => ({
+      last: buildRows(lastTasks, keep ? toSettings(p.last) : data.reportSettings.last),
+      this: buildRows(thisTasks, keep ? toSettings(p.this) : data.reportSettings.this),
+    }));
   }, [lastTasks, thisTasks, data.reportSettings]);
 
-  const update = (k: Key, fn: (r: Row[]) => Row[]) => setRows(p => ({ ...p, [k]: fn([...p[k]]) }));
-  const save = () => {
+  const update = (k: Key, fn: (r: Row[]) => Row[]) => { editing.current = true; setRows(p => ({ ...p, [k]: fn([...p[k]]) })); };
+  const save = async () => {
     const s: ReportSettings = { last: toSettings(rows.last), this: toSettings(rows.this) };
-    saveReportSettings(s);
+    try { await saveReportSettings(s); editing.current = false; } catch { /* 실패 안내는 저장하는 쪽에서 띄운다 — 정하던 내용은 그대로 둔다 */ }
   };
 
   // 인쇄용 통합표: 지난주 → 이번주 순서로 합치고, 어느 쪽이든 체크된 메인 업무만

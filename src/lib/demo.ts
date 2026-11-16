@@ -220,8 +220,8 @@ export const demoBackend: Backend = {
     if (m.id) { Object.assign(db.meetings.find(x => x.id === m.id)!, m, { updated_at: now() }); return m.id; }
     const id = uid();
     db.meetings.unshift({
-      id, series: null, meeting_at: now(), attendee_ids: [], external_attendees: '', group_id: null, agenda: '', decisions: '',
-      notes: '', status: 'final', created_by: DEMO_PROFILE_ID, updated_at: now(), deleted_at: null, ...m,
+      series: null, meeting_at: now(), attendee_ids: [], external_attendees: '', group_id: null, agenda: '', decisions: '',
+      notes: '', status: 'final', created_by: DEMO_PROFILE_ID, updated_at: now(), deleted_at: null, ...m, id,
     });
     return id;
   },

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useDeferredValue, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { supabase, IS_DEMO } from './lib/supabase';
 import { supabaseBackend, type Backend } from './lib/backend';
@@ -61,14 +61,30 @@ const PAGES: { id: PageId; label: string; icon: ReactNode; week?: boolean; lead?
   { id: 'admin', label: '관리', icon: Icon.gear, group: '설정', C: Admin },
 ];
 
+// 알림(토스트)은 따로 떨어진 작은 조각이 그린다 — 알림이 뜨고 사라질 때마다 화면 전체를 다시 그리지 않게
+let showToast: (m: string) => void = () => {};
+const onToast = (m: string) => showToast(m);
+
+function Toaster() {
+  const [toast, setToast] = useState<{ m: string; n: number } | null>(null);
+  useEffect(() => {
+    showToast = m => setToast(t => ({ m, n: (t?.n ?? 0) + 1 }));
+    return () => { showToast = () => {}; };
+  }, []);
+  // 긴 안내(저장 실패 등)는 읽을 시간을 더 준다. 같은 문구가 다시 떠도 시간은 새로 센다
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), toast.m.length > 30 ? 5000 : 2500);
+    return () => clearTimeout(id);
+  }, [toast]);
+  return toast ? <div className="toast">{toast.m}</div> : null;
+}
+
 export default function App() {
-  const [toast, setToast] = useState<string | null>(null);
-  useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 2500); return () => clearTimeout(id); }, [toast]);
-  const onToast = useCallback((m: string) => setToast(m), []);
   return (
     <>
       {IS_DEMO ? <Suspense fallback={<Splash />}><DemoApp onToast={onToast} /></Suspense> : <AuthGate onToast={onToast} />}
-      {toast && <div className="toast">{toast}</div>}
+      <Toaster />
     </>
   );
 }
@@ -136,8 +152,10 @@ function Shell({ me }: { me: Profile }) {
   const label = (p: typeof PAGES[number]) => (p.id === 'eval' && !isLead ? '내 평가' : p.id === 'mykpi' && isLead ? 'KPI 작성·승인' : p.label);
   const showSearch = !['eval', 'admin', 'report', 'mykpi'].includes(page);
 
+  // 검색창은 치는 대로 바로 보이고, 목록 거르기는 한 박자 늦게 따라간다 (글자마다 목록 전체를 다시 그리며 버벅이지 않게)
+  const deferredSearch = useDeferredValue(search);
   const props: PageProps = {
-    monday, search,
+    monday, search: deferredSearch,
     onEdit: (t: TaskView) => setDraft({ task: t }), // 조회 권한이면 보기 전용으로 열린다
     onAdd: d => setDraft({ assigneeId: d?.assigneeId, mainTitle: d?.mainTitle }),
     go: (id: string) => setPage(id as PageId),

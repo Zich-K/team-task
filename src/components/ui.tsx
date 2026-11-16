@@ -45,15 +45,21 @@ export function StatusBadge({ s }: { s: Status }) {
 export function Modal({ title, onClose, children, wide, actions }: {
   title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; actions?: ReactNode;
 }) {
+  // 창 안에서 뭔가 입력했으면, 창 바깥을 누르거나 Esc 로 닫을 때 한 번 물어본다
+  // (휴대폰에서 바깥을 잘못 눌러 입력하던 내용이 사라지지 않게. 「취소」·「닫기」 버튼은 묻지 않고 닫는다)
+  const touched = useRef(false);
+  const dismiss = () => { if (!touched.current || confirm('입력한 내용을 저장하지 않고 닫을까요?')) onClose(); };
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') dismissRef.current(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  }, []);
   // 어디서 열든(머리글·폼 안 등) 화면 맨 위에 따로 띄운다
   return createPortal(
-    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true">
+    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) dismiss(); }}>
+      <div className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" onInput={() => { touched.current = true; }}>
         <div className="modal-title">{title}</div>
         {children}
         {actions && <div className="modal-actions">{actions}</div>}

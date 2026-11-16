@@ -25,8 +25,20 @@ function LeadEvaluation({ onEdit }: PageProps) {
   const [ai, setAi] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
 
-  const refresh = useCallback(async () => setSaved(await backend.listEvaluations()), [backend]);
-  useEffect(() => { refresh(); }, [refresh]);
+  // 저장된 평가를 읽지 못한 상태에서는 저장을 막는다 (빈 화면으로 기존 평가를 덮어쓰지 않게)
+  const [loadState, setLoadState] = useState<'loading' | 'ok' | 'error'>('loading');
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setSaved(await backend.listEvaluations());
+      setLoadState('ok');
+    } catch {
+      setLoadState(s => (s === 'ok' ? 'ok' : 'error')); // 한 번 읽은 뒤의 재읽기 실패는 화면의 내용을 그대로 둔다
+      throw new Error('평가를 불러오지 못했습니다');
+    }
+  }, [backend]);
+  useEffect(() => { refresh().catch(() => {}); }, [refresh]);
 
   const evidence = useMemo(() => buildEvidence(views, approvedKpis, data.kpiOwners, data.profiles, member, year, period),
     [views, data, member, year, period]);
@@ -36,21 +48,36 @@ function LeadEvaluation({ onEdit }: PageProps) {
     : '';
   const current = saved.evaluations.find(e => e.profile_id === member && e.year === year && e.period === period);
 
+  // 대상(사람·연도·기간)이 바뀌면 입력 칸을 그 대상의 저장된 내용으로 다시 채운다.
+  // (저장된 평가가 없는 두 사람 사이를 오갈 때 앞사람에게 입력하던 등급·의견이 남아 있지 않게)
   useEffect(() => {
     const items = saved.items.filter(i => i.evaluation_id === current?.id);
     setGrades(Object.fromEntries(items.map(i => [i.kpi_id, { grade: i.grade, comment: i.comment }])));
     setOverall({ grade: current?.overall_grade || null, comment: current?.overall_comment || '' });
     setAi(current?.ai_summary || null);
-  }, [current?.id, saved]);
+  }, [member, year, period, current?.id, saved]);
 
   async function save(release?: boolean) {
+    if (busy || loadState !== 'ok') return;
     const status = release === undefined ? (current?.status || 'draft') : release ? 'released' : 'draft';
-    await backend.saveEvaluation({
-      profile_id: member, year, period, overall_grade: overall.grade, overall_comment: overall.comment,
-      evidence, ai_summary: ai, status, released_at: status === 'released' ? new Date().toISOString() : null,
-    }, Object.entries(grades).map(([kpi_id, v]) => ({ kpi_id, grade: v.grade, comment: v.comment })));
-    await refresh();
-    toast(release === true ? '✓ 본인에게 공개했습니다' : release === false ? '✓ 비공개로 바꿨습니다' : '✓ 저장되었습니다');
+    setBusy(true);
+    try {
+      await backend.saveEvaluation({
+        profile_id: member, year, period, overall_grade: overall.grade, overall_comment: overall.comment,
+        evidence, ai_summary: ai, status, released_at: status === 'released' ? new Date().toISOString() : null,
+      }, Object.entries(grades).map(([kpi_id, v]) => ({ kpi_id, grade: v.grade, comment: v.comment })));
+    } catch (e: any) {
+      toast('저장 실패: ' + (e?.message || e));
+      setBusy(false);
+      return;
+    }
+    const done = release === true ? '✓ 본인에게 공개했습니다' : release === false ? '✓ 비공개로 바꿨습니다' : '✓ 저장되었습니다';
+    try {
+      await refresh();
+      toast(done);
+    } catch {
+      toast(done + ' · 화면을 새로 읽지 못했습니다. 새로고침해 주세요');
+    } finally { setBusy(false); }
   }
 
   async function runAi() {
@@ -174,11 +201,19 @@ function LeadEvaluation({ onEdit }: PageProps) {
                 <label>종합 의견</label>
                 <textarea className="textarea" value={overall.comment} onChange={e => setOverall(o => ({ ...o, comment: e.target.value }))} placeholder="종합 의견" />
               </div>
+              {loadState === 'error' && (
+                <div className="callout warn" style={{ marginBottom: 10 }}>
+                  저장된 평가를 불러오지 못했습니다. 이 상태로 저장하면 기존 평가를 덮어쓸 수 있어 저장을 막아 두었습니다.
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <button className="btn btn-sm" onClick={() => { setLoadState('loading'); refresh().catch(() => {}); }}>다시 불러오기</button>
+                  </div>
+                </div>
+              )}
               <div className="row" style={{ justifyContent: 'flex-end' }}>
-                <button className="btn" onClick={() => save()}>저장</button>
+                <button className="btn" onClick={() => save()} disabled={busy || loadState !== 'ok'}>{busy ? '저장 중…' : '저장'}</button>
                 {current?.status === 'released'
-                  ? <button className="btn" onClick={() => save(false)}>비공개로 전환</button>
-                  : <button className="btn btn-primary" onClick={() => save(true)}>저장 후 본인 공개</button>}
+                  ? <button className="btn" onClick={() => save(false)} disabled={busy || loadState !== 'ok'}>비공개로 전환</button>
+                  : <button className="btn btn-primary" onClick={() => save(true)} disabled={busy || loadState !== 'ok'}>저장 후 본인 공개</button>}
               </div>
               {current && <div className="small muted" style={{ marginTop: 8, textAlign: 'right' }}>저장 시점의 근거 목록이 함께 보관됩니다 · 마지막 저장 {new Date(current.updated_at).toLocaleString('ko-KR')}</div>}
             </div>
@@ -192,9 +227,11 @@ function LeadEvaluation({ onEdit }: PageProps) {
 function MyEvaluations() {
   const { backend, me, data } = useApp();
   const [list, setList] = useState<{ evaluations: EvalRow[]; items: EvaluationItem[] }>({ evaluations: [], items: [] });
-  useEffect(() => { backend.listEvaluations().then(setList); }, [backend]);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { backend.listEvaluations().then(setList).catch(() => setFailed(true)); }, [backend]);
   const mine = list.evaluations.filter(e => e.profile_id === me?.id && e.status === 'released')
     .sort((a, b) => b.year - a.year || b.period.localeCompare(a.period));
+  if (failed) return <div className="card"><div className="empty">평가를 불러오지 못했습니다. 잠시 뒤 새로고침해 주세요.</div></div>;
   if (!mine.length) return <div className="card"><div className="empty">아직 공개된 평가가 없습니다</div></div>;
   return (
     <>

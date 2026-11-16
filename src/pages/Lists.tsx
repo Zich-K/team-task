@@ -266,7 +266,8 @@ export function Members({ search, onEdit, onAdd }: PageProps) {
         {canWrite && <button className="btn btn-primary" onClick={() => onAdd({ assigneeId: sel })}>업무 추가</button>}
       </div>
       <div className="card">
-        <GroupList tasks={mine} showMember={false} onEdit={onEdit} defaultAssignee={sel} onAddDetail={onAdd} />
+        {/* key: 사람을 바꾸면 접고 편 상태를 그 사람 기준으로 새로 정한다 */}
+        <GroupList key={sel} tasks={mine} showMember={false} onEdit={onEdit} defaultAssignee={sel} onAddDetail={onAdd} />
       </div>
     </>
   );

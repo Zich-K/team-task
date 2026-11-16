@@ -64,11 +64,12 @@ export function taskInWeek(task: Task, monday: Date): boolean {
 }
 
 // ── 영업일 ──
-export function workingDaysBetween(from: Date, to: Date, holidays: Set<string>): number {
+/** stopAfter: 이 수를 넘으면 더 세지 않고 멈춘다 ("N일 이내인가"만 볼 때 — 결과는 같고, 오래된 업무를 하루씩 끝까지 세지 않는다) */
+export function workingDaysBetween(from: Date, to: Date, holidays: Set<string>, stopAfter = Infinity): number {
   let count = 0;
   const cur = new Date(from); cur.setHours(0, 0, 0, 0);
   const end = new Date(to); end.setHours(0, 0, 0, 0);
-  while (cur < end) {
+  while (cur < end && count <= stopAfter) {
     const dow = cur.getDay();
     if (dow !== 0 && dow !== 6 && !holidays.has(toISODate(cur))) count++;
     cur.setDate(cur.getDate() + 1);
@@ -88,7 +89,7 @@ export const isNewTask = (t: Task, now = new Date()) => now.getTime() - new Date
 export function isRecentlyModified(t: Task, holidays: Set<string>, now = new Date()): boolean {
   const mod = new Date(t.updated_at);
   if (mod.getTime() - new Date(t.created_at).getTime() < 60 * 1000) return false;
-  return workingDaysBetween(mod, now, holidays) <= 3;
+  return workingDaysBetween(mod, now, holidays, 3) <= 3;
 }
 export type RowKind = 'done' | 'modified' | 'long' | 'new' | '';
 export function rowKind(t: Task, holidays: Set<string>, now = new Date()): RowKind {

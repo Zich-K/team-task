@@ -35,7 +35,8 @@ function Groups() {
     views.forEach(v => m.set(v.group_id, (m.get(v.group_id) || 0) + 1));
     return m;
   }, [views]);
-  const live = data.groups.filter(g => counts.get(g.id));
+  // 「찾기」에 글자를 칠 때마다 비슷한 이름 비교를 다시 하지 않도록 고정해 둔다
+  const live = useMemo(() => data.groups.filter(g => counts.get(g.id)), [data.groups, counts]);
 
   const pairs = useMemo(() => {
     const out: { a: TaskGroup; b: TaskGroup; s: number }[] = [];
