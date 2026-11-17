@@ -1,6 +1,7 @@
 // 팀 업무관리 메일 알림. DB 가 바로 부르고(?kick=1), 5분마다 예약 작업도 부른다.
 //  - 회의록 메일 (migration 0013): 회의록이 최종 저장되면 팀원 전원에게. meeting_mails 대기열
 //  - 업무 배정 메일 (migration 0017): 다른 사람이 나를 담당자로 넣으면 나에게. task_mails 대기열
+//  - 알림 3종 (migration 0018): 남이 내 업무를 바꿈 · 평가 공개 · 평일 아침 마감 요약. notice_mails 대기열
 //
 // 메일은 MDD 프로젝트의 mail-relay 함수를 거쳐 회사 noreply@ 로 나간다 — 회사 메일 앱 정보는
 // 그쪽에만 있다. 열쇠는 private_settings.mail_relay_token.
@@ -154,6 +155,280 @@ export function buildTaskMail({ actor, tasks, test }) {
     '</table></td></tr></table></body></html>';
 }
 
+// ── 알림 메일 3종 (migration 0018) ──
+// 셋 다 같은 틀: 머리(종류) · 제목 · 본문 표 · 버튼 · 꼬리말
+function shell({ kind, title, body, button, link, foot, test, preheader }) {
+  return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(kind) + '</title></head>' +
+    '<body style="margin:0;padding:0;background:#edf0f3">' +
+    '<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">' + esc(preheader || title) + '</div>' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#edf0f3" style="background:#edf0f3"><tr><td align="center" style="padding:28px 12px">' +
+    '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px">' +
+    '<tr><td bgcolor="' + INK + '" style="background:' + INK + ';padding:18px 28px">' +
+    '<div style="font-family:' + FONT + ';font-size:17px;font-weight:bold;color:#ffffff">팀 업무관리</div>' +
+    '<div style="font-family:' + FONT + ';font-size:12px;color:#b8babd;padding-top:2px">' + esc(kind) + ' 알림</div>' +
+    '</td></tr>' +
+    '<tr><td bgcolor="#ffffff" style="background:#ffffff;padding:28px 28px 24px 28px;border-left:1px solid #c5c8cb;border-right:1px solid #c5c8cb">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
+    (test ? '<tr><td style="padding:0 0 12px 0;font-family:' + FONT + ';font-size:12.5px;color:#9b3b36">시험 발송입니다 — 실제 상황이 아닙니다.</td></tr>' : '') +
+    '<tr><td style="padding:0 0 10px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
+    '<td bgcolor="#eaeef2" style="background:#eaeef2;padding:4px 10px;border-radius:4px;font-family:' + FONT + ';font-size:12px;font-weight:bold;color:#3a5068">' + esc(kind) + '</td>' +
+    '</tr></table></td></tr>' +
+    '<tr><td style="padding:0 0 18px 0;font-family:' + FONT + ';font-size:20px;font-weight:bold;color:' + INK + ';line-height:1.4">' + esc(title) + '</td></tr>' +
+    body +
+    '<tr><td style="padding:24px 0 4px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
+    '<td bgcolor="' + INK + '" style="background:' + INK + ';padding:12px 26px;border-radius:6px">' +
+    '<a href="' + esc(link) + '" style="font-family:' + FONT + ';font-size:14px;font-weight:bold;color:#ffffff;text-decoration:none;display:inline-block">' + esc(button) + ' &rarr;</a>' +
+    '</td></tr></table></td></tr>' +
+    '</table></td></tr>' +
+    '<tr><td bgcolor="#f7f8f9" style="background:#f7f8f9;padding:16px 28px;border:1px solid #c5c8cb;border-top:0;font-family:' + FONT + ';font-size:12px;color:#75787b;line-height:1.7">' + foot + '</td></tr>' +
+    '</table></td></tr></table></body></html>';
+}
+
+const cell = (html, opts = {}) =>
+  '<td' + (opts.width ? ' width="' + opts.width + '"' : '') + ' valign="top" style="padding:' + (opts.pad || '9px 8px') + ';' +
+  (opts.last ? '' : 'border-bottom:1px solid #edf0f3;') + 'font-family:' + FONT + ';font-size:' + (opts.size || 13) + 'px;color:' + (opts.color || INK) +
+  (opts.bold ? ';font-weight:bold' : '') + '">' + html + '</td>';
+const headRow = (cols) => '<tr>' + cols.map(([h, w]) =>
+  '<td' + (w ? ' width="' + w + '"' : '') + ' bgcolor="#f7f8f9" style="background:#f7f8f9;padding:7px 8px;border-bottom:1px solid #c5c8cb;font-family:' + FONT + ';font-size:12px;color:#75787b">' + h + '</td>').join('') + '</tr>';
+const grid = (inner) => '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:2px solid ' + INK + '">' + inner + '</table>';
+const taskLabel = (main, name) =>
+  (main ? '<div style="font-size:12px;color:#75787b;padding-bottom:2px">' + esc(main) + '</div>' : '') +
+  '<div style="font-size:14px;font-weight:bold">' + esc(name || main) + '</div>';
+
+const PRIORITY = { 1: '높음', 2: '보통', 3: '낮음' };
+const FIELD_LABEL = {
+  name: '업무명', group_id: '메인 업무', status: '상태', start_date: '시작일', end_date: '마감일',
+  note: '메모', block_note: '막힌 점', priority: '우선순위', assignee_id: '담당자', deleted: '삭제',
+};
+const FIELD_ORDER = ['deleted', 'assignee_id', 'status', 'end_date', 'start_date', 'name', 'group_id', 'priority', 'block_note', 'note'];
+
+// 업무 변경: tasks = [{ main, name, changes: [{ field, before, after }] }]
+export function buildChangeMail({ actor, tasks, test }) {
+  const n = tasks.length;
+  const title = (actor ? actor + ' 님이 ' : '') + '내 업무' + (n > 1 ? ' ' + n + '건' : '') + '을 바꿨습니다';
+  const rows = tasks.map((t, i) => {
+    const last = i === n - 1;
+    const lines = t.changes.map(c =>
+      c.field === 'deleted'
+        ? '<div style="padding:2px 0;color:#9b3b36;font-weight:bold">업무가 삭제되었습니다</div>'
+        : '<div style="padding:2px 0"><span style="color:#75787b">' + esc(FIELD_LABEL[c.field]) + '</span>&nbsp; ' +
+          '<span style="color:#9a9da0;text-decoration:line-through">' + multiline(c.before || '(없음)') + '</span>' +
+          ' &rarr; <b>' + multiline(c.after || '(없음)') + '</b></div>').join('');
+    return '<tr>' + cell(taskLabel(t.main, t.name), { last, width: 200, pad: '10px 8px' }) + cell(lines, { last, pad: '10px 8px', size: 13 }) + '</tr>';
+  }).join('');
+  return shell({
+    kind: '업무 변경', title, test,
+    preheader: title + ' · ' + (tasks[0].name || tasks[0].main),
+    body: '<tr><td style="padding:0">' + grid(headRow([['업무', 200], ['바뀐 내용']]) + rows) + '</td></tr>',
+    button: '내 업무 보기', link: APP_URL + '#members',
+    foot: '[답장]을 누르면 바꾼 사람에게 메일이 갑니다.<br>내가 직접 바꾼 내용은 메일로 보내지 않습니다.',
+  });
+}
+
+// 평가 공개: 점수·의견은 메일에 넣지 않는다
+export function buildEvalMail({ actor, label, test }) {
+  const title = label + ' 평가가 공개되었습니다';
+  return shell({
+    kind: '평가 공개', title, test,
+    body: '<tr><td style="padding:0">' + textBox(
+      esc((actor ? actor + ' 님이 ' : '팀장님이 ') + label + ' 평가를 공개했습니다.') + '<br>' +
+      '등급과 의견은 팀 업무관리 사이트의 <b>평가</b> 메뉴에서 확인해 주세요.') + '</td></tr>',
+    button: '내 평가 보기', link: APP_URL + '#eval',
+    foot: '평가 내용은 보안을 위해 메일에 담지 않습니다.<br>[답장]을 누르면 공개한 사람에게 메일이 갑니다.',
+  });
+}
+
+// 아침 마감 요약: sections = [{ label, tone, tasks: [{ main, name, due, dday, status }] }]
+export function buildDigestMail({ name, dayLabel, sections, test }) {
+  const total = sections.reduce((s, x) => s + x.tasks.length, 0);
+  const title = (name ? name + ' 님, ' : '') + '챙겨야 할 업무가 ' + total + '건 있습니다';
+  const body = sections.filter(s => s.tasks.length).map(s => {
+    const rows = s.tasks.map((t, i) => {
+      const last = i === s.tasks.length - 1;
+      return '<tr>' + cell(taskLabel(t.main, t.name), { last, pad: '10px 8px' }) +
+        cell(esc(t.due), { last, width: 84 }) +
+        cell(esc(t.dday), { last, width: 64, bold: true, color: s.tone === 'late' ? '#b3261e' : INK }) +
+        cell(esc(t.status), { last, width: 60 }) + '</tr>';
+    }).join('');
+    return section(s.label + ' ' + s.tasks.length + '건',
+      grid(headRow([['업무'], ['마감', 84], ['남은 날', 64], ['상태', 60]]) + rows));
+  }).join('');
+  return shell({
+    kind: '마감 요약', title, test,
+    preheader: dayLabel + ' · ' + sections.filter(s => s.tasks.length).map(s => s.label + ' ' + s.tasks.length).join(', '),
+    body,
+    button: '내 업무 보기', link: APP_URL + '#members',
+    foot: '평일 아침마다 마감이 지났거나 오늘·3영업일 안에 마감인 내 업무를 보내 드립니다 (완료한 업무 제외).<br>' +
+      '마감일이나 상태를 바꾸면 다음 날부터 반영됩니다.',
+  });
+}
+
+const todayKST = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+const addDay = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400_000).toISOString().slice(0, 10);
+const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+const dow = iso => new Date(iso + 'T00:00:00Z').getUTCDay();
+
+async function sendNoticeMails(admin, token, profiles) {
+  const { data: rows, error } = await admin.rpc('claim_notice_mails');
+  if (error) return { error: error.message };
+  if (!rows?.length) return { sent: 0 };
+
+  const done = (ids, patch) => admin.from('notice_mails').update(patch).in('id', ids);
+  if (!token) {
+    await done(rows.map(r => r.id), { status: 'skipped', error: '메일 중계 열쇠가 없습니다 (private_settings.mail_relay_token).' });
+    return { skipped: rows.length };
+  }
+  const byId = new Map((profiles || []).map(p => [p.id, p]));
+  const canReceive = p => p && p.active && p.email && p.role !== 'viewer';
+  let sent = 0, failed = 0, skipped = 0;
+
+  const send = async (ids, to, subject, html, actor) => {
+    try {
+      const err = await relay(token, {
+        to: [to.email.trim()], subject, html,
+        replyTo: actor?.email ? { email: actor.email, name: actor.name } : undefined,
+      });
+      if (err) { await done(ids, { status: 'failed', recipients: [to.email.trim()], error: err }); failed += ids.length; }
+      else { await done(ids, { status: 'sent', recipients: [to.email.trim()], sent_at: new Date().toISOString(), error: null }); sent += ids.length; }
+    } catch (e) {
+      await done(ids, { status: 'failed', error: String(e?.message || e).slice(0, 500) });
+      failed += ids.length;
+    }
+  };
+  const skip = async (ids, why) => { await done(ids, { status: 'skipped', error: why }); skipped += ids.length; };
+
+  // ── 업무 변경 ──
+  const changes = rows.filter(r => r.kind === 'task_changed');
+  if (changes.length) {
+    const taskIds = [...new Set(changes.map(r => r.task_id))];
+    const { data: tasks } = await admin.from('tasks').select('id, group_id, sub_title, title').in('id', taskIds);
+    const taskById = new Map((tasks || []).map(t => [t.id, t]));
+    const groupIds = new Set((tasks || []).map(t => t.group_id));
+    for (const r of changes) for (const side of [r.before, r.after]) if (side?.group_id) groupIds.add(side.group_id);
+    const { data: groups } = await admin.from('task_groups').select('id, title').in('id', [...groupIds]);
+    const groupTitle = new Map((groups || []).map(g => [g.id, g.title]));
+
+    // 회의록에서 바꾼 담당·마감은 회의록 메일에 이미 나갔으면 뺀다
+    const { data: links } = await admin.from('meeting_items').select('task_id, meeting_id').in('task_id', taskIds);
+    const meetingIds = [...new Set((links || []).map(l => l.meeting_id))];
+    const { data: mmails } = meetingIds.length
+      ? await admin.from('meeting_mails').select('meeting_id, created_at, status').in('meeting_id', meetingIds)
+      : { data: [] };
+    const viaMeeting = r => (links || []).some(l => l.task_id === r.task_id && (mmails || []).some(m =>
+      m.meeting_id === l.meeting_id && m.status !== 'skipped' && Math.abs(new Date(m.created_at) - new Date(r.created_at)) < 30 * 60_000));
+
+    const show = (field, v) => {
+      if (v === null || v === undefined || v === '') return '';
+      if (field === 'group_id') return groupTitle.get(v) || '';
+      if (field === 'assignee_id') return byId.get(v)?.name || '';
+      if (field === 'priority') return PRIORITY[v] || String(v);
+      return String(v);
+    };
+
+    const bundles = new Map(); // 받는 사람|고친 사람|시험 → [rows]
+    for (const r of changes) {
+      const key = r.recipient_id + '|' + (r.actor_id || '') + '|' + r.test;
+      if (!bundles.has(key)) bundles.set(key, []);
+      bundles.get(key).push(r);
+    }
+    for (const list of bundles.values()) {
+      const ids = list.map(r => r.id);
+      const to = byId.get(list[0].recipient_id);
+      const actor = byId.get(list[0].actor_id);
+      const test = list[0].test;
+      if (!canReceive(to)) { await skip(ids, '받을 사람이 없거나 메일 주소가 없습니다.'); continue; }
+
+      // 업무별로 칸마다 처음 값 → 마지막 값
+      const perTask = new Map();
+      for (const r of [...list].sort((a, b) => new Date(a.created_at) - new Date(b.created_at))) {
+        if (!test && viaMeeting(r)) { delete r.before?.assignee_id; delete r.before?.end_date; }
+        if (!perTask.has(r.task_id)) perTask.set(r.task_id, new Map());
+        const m = perTask.get(r.task_id);
+        for (const f of Object.keys(r.before || {})) {
+          if (!m.has(f)) m.set(f, { before: r.before[f], after: r.after?.[f] });
+          else m.get(f).after = r.after?.[f];
+        }
+      }
+      const items = [];
+      for (const [taskId, m] of perTask) {
+        const t = taskById.get(taskId);
+        if (!t) continue;
+        const list2 = FIELD_ORDER
+          .filter(f => m.has(f) && JSON.stringify(m.get(f).before ?? null) !== JSON.stringify(m.get(f).after ?? null))
+          .map(f => ({ field: f, before: show(f, m.get(f).before), after: show(f, m.get(f).after) }));
+        // 삭제되었으면 다른 칸은 보이지 않게
+        const deleted = list2.find(c => c.field === 'deleted' && m.get('deleted').after === true);
+        if (deleted) items.push({ main: groupTitle.get(t.group_id) || '', name: t.sub_title || t.title, changes: [deleted] });
+        else if (list2.length) items.push({ main: groupTitle.get(t.group_id) || '', name: t.sub_title || t.title, changes: list2.filter(c => c.field !== 'deleted') });
+      }
+      if (!items.length) { await skip(ids, '바뀐 내용이 원래대로 돌아왔거나 회의록 메일에 포함되었습니다.'); continue; }
+      const subject = (test ? '[시험 발송] ' : '') + '[업무 변경] ' +
+        (items.length > 1 ? (actor?.name ? actor.name + '님이 ' : '') + '내 업무 ' + items.length + '건을 바꿨습니다' : items[0].name || items[0].main);
+      await send(ids, to, subject, buildChangeMail({ actor: actor?.name || '', tasks: items, test }), actor);
+    }
+  }
+
+  // ── 평가 공개 ──
+  for (const r of rows.filter(r => r.kind === 'eval_released')) {
+    const to = byId.get(r.recipient_id);
+    const actor = byId.get(r.actor_id);
+    let { data: ev } = r.evaluation_id
+      ? await admin.from('evaluations').select('year, period, status').eq('id', r.evaluation_id).maybeSingle()
+      : { data: null };
+    // 시험 발송은 실제 평가 없이 보낼 수 있게 (after.year/period, 없으면 올해 4분기)
+    if (!ev && r.test) ev = { year: r.after?.year || new Date().getFullYear(), period: r.after?.period || 'Q4', status: 'released' };
+    if (!canReceive(to)) { await skip([r.id], '받을 사람이 없거나 메일 주소가 없습니다.'); continue; }
+    if (!ev || (!r.test && ev.status !== 'released')) { await skip([r.id], '그 사이 공개가 취소되었습니다.'); continue; }
+    const label = ev.year + '년 ' + (ev.period === 'Y' ? '연간' : ev.period.slice(1) + '분기');
+    await send([r.id], to, (r.test ? '[시험 발송] ' : '') + '[평가 공개] ' + label + ' 평가가 공개되었습니다',
+      buildEvalMail({ actor: actor?.name || '', label, test: r.test }), actor);
+  }
+
+  // ── 아침 마감 요약 ──
+  const digests = rows.filter(r => r.kind === 'due_digest');
+  if (digests.length) {
+    const today = todayKST();
+    const { data: hol } = await admin.from('holidays').select('day').gte('day', today).lte('day', addDay(today, 30));
+    const holidays = new Set((hol || []).map(h => h.day));
+    // 오늘 다음 3영업일까지
+    let horizon = today;
+    for (let k = 0; k < 3;) { horizon = addDay(horizon, 1); if (dow(horizon) % 6 !== 0 && !holidays.has(horizon)) k++; }
+    const { data: tasks } = await admin.from('tasks')
+      .select('id, group_id, sub_title, title, assignee_id, status, end_date')
+      .in('assignee_id', [...new Set(digests.map(r => r.recipient_id))])
+      .is('deleted_at', null).neq('status', '완료').lte('end_date', horizon);
+    const { data: groups } = await admin.from('task_groups').select('id, title')
+      .in('id', [...new Set((tasks || []).map(t => t.group_id))]);
+    const groupTitle = new Map((groups || []).map(g => [g.id, g.title]));
+    const days = iso => Math.round((Date.parse(iso) - Date.parse(today)) / 86400_000);
+    const fmt = iso => iso.slice(5).replace('-', '/') + ' (' + WEEK[dow(iso)] + ')';
+
+    for (const r of digests) {
+      const to = byId.get(r.recipient_id);
+      if (!canReceive(to)) { await skip([r.id], '받을 사람이 없거나 메일 주소가 없습니다.'); continue; }
+      if (!r.test && r.digest_day !== today) { await skip([r.id], '지난 날의 요약이라 보내지 않았습니다.'); continue; }
+      const mine = (tasks || []).filter(t => t.assignee_id === r.recipient_id && t.end_date)
+        .sort((a, b) => a.end_date.localeCompare(b.end_date))
+        .map(t => ({
+          main: groupTitle.get(t.group_id) || '', name: t.sub_title || t.title, end: t.end_date,
+          due: fmt(t.end_date), status: t.status,
+          dday: days(t.end_date) < 0 ? -days(t.end_date) + '일 지남' : days(t.end_date) === 0 ? '오늘' : 'D-' + days(t.end_date),
+        }));
+      const sections = [
+        { label: '마감 지남', tone: 'late', tasks: mine.filter(t => t.end < today) },
+        { label: '오늘 마감', tone: 'today', tasks: mine.filter(t => t.end === today) },
+        { label: '곧 마감 (3영업일 안)', tone: 'soon', tasks: mine.filter(t => t.end > today) },
+      ];
+      if (!mine.length) { await skip([r.id], '챙길 업무가 없습니다.'); continue; }
+      const dayLabel = today.slice(5).replace('-', '/') + ' (' + WEEK[dow(today)] + ')';
+      const counts = sections.filter(s => s.tasks.length).map(s => s.label.split(' (')[0] + ' ' + s.tasks.length).join(' · ');
+      await send([r.id], to, (r.test ? '[시험 발송] ' : '') + '[마감 요약] ' + dayLabel + ' ' + counts,
+        buildDigestMail({ name: to.name, dayLabel, sections, test: r.test }), null);
+    }
+  }
+  return { sent, failed, skipped };
+}
+
 async function relay(token, payload) {
   const res = await fetch(RELAY_URL, {
     method: 'POST',
@@ -262,7 +537,9 @@ Deno.serve(async req => {
   const { data: profiles } = await admin.from('profiles').select('id, name, email, active, role');
   const tasks = await sendTaskMails(admin, setting?.value, profiles);
   const meetings = await sendMeetingMails(admin, setting?.value, profiles);
-  return json({ ok: !tasks.error && !meetings.error, meetings, tasks }, tasks.error || meetings.error ? 500 : 200);
+  const notices = await sendNoticeMails(admin, setting?.value, profiles);
+  const bad = tasks.error || meetings.error || notices.error;
+  return json({ ok: !bad, meetings, tasks, notices }, bad ? 500 : 200);
 });
 
 async function sendMeetingMails(admin, token, profiles) {
