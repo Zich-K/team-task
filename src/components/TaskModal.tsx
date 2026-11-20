@@ -3,6 +3,7 @@ import { useApp } from '../lib/store';
 import { STATUSES, type Status, type TaskView } from '../lib/types';
 import { normTitle, similarity } from '../lib/logic';
 import { Modal, StatusBadge } from './ui';
+import { RequestPanel } from './Requests';
 
 export interface TaskDraft {
   task?: TaskView;
@@ -40,8 +41,10 @@ function TaskReadOnly({ t, onClose }: { t: TaskView; onClose: () => void }) {
 }
 
 function TaskEditor({ draft, onClose }: { draft: TaskDraft; onClose: () => void }) {
-  const { data, views, me, saveTask, ensureGroup, deleteTask, approvedKpis, kpisOf, setGroupKpi } = useApp();
+  const { data, views, me, isLead, saveTask, ensureGroup, deleteTask, approvedKpis, kpisOf, setGroupKpi, requestOf } = useApp();
   const t = draft.task;
+  const req = t ? requestOf(t.id) : undefined;
+  const [askConfirm, setAskConfirm] = useState(false);
   const [mainTitle, setMainTitle] = useState(t?.mainTitle ?? draft.mainTitle ?? '');
   const [sub, setSub] = useState(t?.sub_title ?? '');
   const [assignee, setAssignee] = useState(t?.assignee_id ?? draft.assigneeId ?? me?.id ?? data.profiles[0]?.id ?? '');
@@ -98,6 +101,8 @@ function TaskEditor({ draft, onClose }: { draft: TaskDraft; onClose: () => void 
 
   // 담당자의 KPI 만, 번호 순서(K1, K2 …)로. 이미 다른 KPI 가 연결된 업무를 고칠 때는 그 KPI 도 함께 보여 준다
   const kpiOptions = approvedKpis.filter(k => myKpis.has(k.id) || k.id === (t?.kpi_id || '')).sort((a, b) => a.sort_order - b.sort_order);
+  // 확인 요청: 팀장이, 다른 사람이 담당인 업무에, 진행 중인 요청이 없을 때
+  const canAsk = isLead && !!assignee && assignee !== me?.id && (!req || !!req.done_at);
 
   async function save() {
     if (!mainTitle.trim()) { setErr('메인 업무명을 입력해주세요'); return; }
@@ -109,7 +114,7 @@ function TaskEditor({ draft, onClose }: { draft: TaskDraft; onClose: () => void 
         id: t?.id, group_id, sub_title: sub.trim(), title: sub.trim() || mainTitle.trim(),
         assignee_id: assignee || null, status, start_date: start || null, end_date: end || null,
         note: note.trim(), kpi_id: kpi || null, priority: Number(priority) || null,
-      });
+      }, { request: canAsk && askConfirm });
       if (applyToGroup) await setGroupKpi(group_id, kpi, true);
       onClose();
     } catch { setBusy(false); }
@@ -205,6 +210,13 @@ function TaskEditor({ draft, onClose }: { draft: TaskDraft; onClose: () => void 
         <label>비고</label>
         <textarea className="textarea" value={note} onChange={e => setNote(e.target.value)} placeholder="메모를 입력하세요" />
       </div>
+      {t && req && <RequestPanel t={t} onDone={onClose} />}
+      {canAsk && (
+        <label className="row small req-ask">
+          <input type="checkbox" checked={askConfirm} onChange={e => setAskConfirm(e.target.checked)} />
+          <span><b>확인 요청 보내기</b> — {data.profiles.find(p => p.id === assignee)?.name || '담당자'} 님이 [확인]·[완료 보고]를 누르게 하고, 메일로 알립니다</span>
+        </label>
+      )}
       {err && <div className="err">{err}</div>}
     </Modal>
   );

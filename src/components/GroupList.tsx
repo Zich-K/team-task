@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../lib/store';
 import { STATUSES, type Status, type TaskView } from '../lib/types';
-import { calcMain, fmtYM, getTaskWeekNum, groupByMain, parseDate, rowKind, toISODate } from '../lib/logic';
+import { calcMain, fmtYM, getTaskWeekNum, groupByMain, isStalled, parseDate, rowKind, stalledDays, toISODate } from '../lib/logic';
 import { Popover, StatusBadge, Who } from './ui';
+import { RequestTag } from './Requests';
 
 /** 상태 배지를 누르면 바로 바꿀 수 있는 메뉴 */
 export function StatusPicker({ t }: { t: TaskView }) {
@@ -182,6 +183,8 @@ export function GroupList({ tasks, showMember = true, onEdit, empty = '해당하
                       <span className="gl-sub">
                         {t.sub_title || t.title}
                         {k === 'long' && <span className="tag-long">{getTaskWeekNum(t.start_date, now)}주째</span>}
+                        {isStalled(t, now) && <span className="tag-stall" title={`진행 중인데 ${stalledDays(t, now)}일째 바뀐 것이 없습니다`}>멈춤 {stalledDays(t, now)}일</span>}
+                        <RequestTag taskId={t.id} />
                         {t.note && <span className="gl-note">{t.note}</span>}
                       </span>
                       <span className="gl-who">{showMember && <Who name={t.member} color={color(t.assignee_id)} />}</span>

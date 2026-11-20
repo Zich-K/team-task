@@ -2,6 +2,7 @@
 //  - 회의록 메일 (migration 0013): 회의록이 최종 저장되면 팀원 전원에게. meeting_mails 대기열
 //  - 업무 배정 메일 (migration 0017): 다른 사람이 나를 담당자로 넣으면 나에게. task_mails 대기열
 //  - 알림 3종 (migration 0018): 남이 내 업무를 바꿈 · 평가 공개 · 평일 아침 마감 요약. notice_mails 대기열
+//  - 확인 요청 (migration 0019): 요청 → 담당자('[확인 요청]', task_mails), 완료 보고 → 요청한 팀장(notice_mails)
 //
 // 메일은 MDD 프로젝트의 mail-relay 함수를 거쳐 회사 noreply@ 로 나간다 — 회사 메일 앱 정보는
 // 그쪽에만 있다. 열쇠는 private_settings.mail_relay_token.
@@ -107,9 +108,13 @@ export function buildMail({ meeting, items, actor, attendees, groupTitle }) {
 
 // ── 업무 배정 메일 (migration 0017) ──
 // 한 사람이 몇 초 사이에 같은 사람에게 여러 건을 배정하면 한 통으로 묶어 보낸다.
-export function buildTaskMail({ actor, tasks, test }) {
+// request: 확인 요청 (migration 0019) — 같은 틀에 문구만 바꾼다
+export function buildTaskMail({ actor, tasks, test, request }) {
   const n = tasks.length;
-  const title = (actor ? actor + ' 님이 ' : '') + (n > 1 ? '업무 ' + n + '건을 배정했습니다' : '업무를 배정했습니다');
+  const kindLabel = request ? '확인 요청' : '업무 배정';
+  const title = (actor ? actor + ' 님이 ' : '') + (request
+    ? (n > 1 ? '업무 ' + n + '건의 확인을 요청했습니다' : '업무 확인을 요청했습니다')
+    : (n > 1 ? '업무 ' + n + '건을 배정했습니다' : '업무를 배정했습니다'));
   const rows = tasks.map((t, i) =>
     '<tr>' +
     '<td valign="top" style="padding:10px 8px;' + (i < n - 1 ? 'border-bottom:1px solid #edf0f3;' : '') + 'font-family:' + FONT + ';color:' + INK + '">' +
@@ -125,32 +130,35 @@ export function buildTaskMail({ actor, tasks, test }) {
     '<tr>' + ['업무', '마감', '상태', 'KPI'].map(h =>
       '<td bgcolor="#f7f8f9" style="background:#f7f8f9;padding:7px 8px;border-bottom:1px solid #c5c8cb;font-family:' + FONT + ';font-size:12px;color:#75787b">' + h + '</td>').join('') + '</tr>' +
     rows + '</table>';
-  const link = APP_URL + '#members';
+  const link = APP_URL + (request ? '#dashboard' : '#members');
 
-  return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>업무 배정</title></head>' +
+  return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + kindLabel + '</title></head>' +
     '<body style="margin:0;padding:0;background:#edf0f3">' +
     '<div style="display:none;max-height:0;overflow:hidden;mso-hide:all">' + esc(title + ' · ' + (tasks[0].sub || tasks[0].main)) + '</div>' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#edf0f3" style="background:#edf0f3"><tr><td align="center" style="padding:28px 12px">' +
     '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px">' +
     '<tr><td bgcolor="' + INK + '" style="background:' + INK + ';padding:18px 28px">' +
     '<div style="font-family:' + FONT + ';font-size:17px;font-weight:bold;color:#ffffff">팀 업무관리</div>' +
-    '<div style="font-family:' + FONT + ';font-size:12px;color:#b8babd;padding-top:2px">업무 배정 알림</div>' +
+    '<div style="font-family:' + FONT + ';font-size:12px;color:#b8babd;padding-top:2px">' + kindLabel + ' 알림</div>' +
     '</td></tr>' +
     '<tr><td bgcolor="#ffffff" style="background:#ffffff;padding:28px 28px 24px 28px;border-left:1px solid #c5c8cb;border-right:1px solid #c5c8cb">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
     (test ? '<tr><td style="padding:0 0 12px 0;font-family:' + FONT + ';font-size:12.5px;color:#9b3b36">시험 발송입니다 — 실제로 배정된 업무가 아닙니다.</td></tr>' : '') +
     '<tr><td style="padding:0 0 10px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
-    '<td bgcolor="#eaeef2" style="background:#eaeef2;padding:4px 10px;border-radius:4px;font-family:' + FONT + ';font-size:12px;font-weight:bold;color:#3a5068">업무 배정</td>' +
+    '<td bgcolor="#eaeef2" style="background:#eaeef2;padding:4px 10px;border-radius:4px;font-family:' + FONT + ';font-size:12px;font-weight:bold;color:#3a5068">' + kindLabel + '</td>' +
     '</tr></table></td></tr>' +
     '<tr><td style="padding:0 0 18px 0;font-family:' + FONT + ';font-size:20px;font-weight:bold;color:' + INK + ';line-height:1.4">' + esc(title) + '</td></tr>' +
     '<tr><td style="padding:0">' + table + '</td></tr>' +
+    (request ? '<tr><td style="padding:16px 0 0 0">' + textBox(
+      '사이트 대시보드의 <b>확인 요청</b>에서 <b>[확인]</b>을 눌러 주세요.<br>' +
+      '일을 마치면 <b>[완료 보고]</b>로 한 줄 메모를 남기면 요청한 분께 알림이 갑니다.') + '</td></tr>' : '') +
     '<tr><td style="padding:24px 0 4px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
     '<td bgcolor="' + INK + '" style="background:' + INK + ';padding:12px 26px;border-radius:6px">' +
-    '<a href="' + esc(link) + '" style="font-family:' + FONT + ';font-size:14px;font-weight:bold;color:#ffffff;text-decoration:none;display:inline-block">내 업무 보기 &rarr;</a>' +
+    '<a href="' + esc(link) + '" style="font-family:' + FONT + ';font-size:14px;font-weight:bold;color:#ffffff;text-decoration:none;display:inline-block">' + (request ? '확인하러 가기' : '내 업무 보기') + ' &rarr;</a>' +
     '</td></tr></table></td></tr>' +
     '</table></td></tr>' +
     '<tr><td bgcolor="#f7f8f9" style="background:#f7f8f9;padding:16px 28px;border:1px solid #c5c8cb;border-top:0;font-family:' + FONT + ';font-size:12px;color:#75787b;line-height:1.7">' +
-    '[답장]을 누르면 배정한 사람에게 메일이 갑니다.<br>업무 내용·마감은 팀 업무관리 사이트에서 바꿀 수 있습니다.' +
+    '[답장]을 누르면 ' + (request ? '요청한' : '배정한') + ' 사람에게 메일이 갑니다.<br>업무 내용·마감은 팀 업무관리 사이트에서 바꿀 수 있습니다.' +
     '</td></tr>' +
     '</table></td></tr></table></body></html>';
 }
@@ -235,6 +243,19 @@ export function buildEvalMail({ actor, label, test }) {
       '등급과 의견은 팀 업무관리 사이트의 <b>평가</b> 메뉴에서 확인해 주세요.') + '</td></tr>',
     button: '내 평가 보기', link: APP_URL + '#eval',
     foot: '평가 내용은 보안을 위해 메일에 담지 않습니다.<br>[답장]을 누르면 공개한 사람에게 메일이 갑니다.',
+  });
+}
+
+// 완료 보고 (migration 0019): 확인 요청한 업무를 담당자가 끝냄
+export function buildDoneMail({ actor, main, name, note, test }) {
+  const title = (actor ? actor + ' 님이 ' : '') + '확인 요청한 업무를 완료했습니다';
+  return shell({
+    kind: '완료 보고', title, test,
+    preheader: title + ' · ' + (name || main),
+    body: '<tr><td style="padding:0">' + grid(headRow([['업무']]) + '<tr>' + cell(taskLabel(main, name), { last: true, pad: '10px 8px' }) + '</tr>') + '</td></tr>' +
+      section('완료 메모', textBox(note ? multiline(note) : '<span style="color:#75787b">(메모 없음)</span>')),
+    button: '대시보드 보기', link: APP_URL + '#dashboard',
+    foot: '[답장]을 누르면 완료한 사람에게 메일이 갑니다.<br>내가 요청한 업무가 끝나면 알려 드립니다.',
   });
 }
 
@@ -384,6 +405,24 @@ async function sendNoticeMails(admin, token, profiles) {
       buildEvalMail({ actor: actor?.name || '', label, test: r.test }), actor);
   }
 
+  // ── 완료 보고 ──
+  for (const r of rows.filter(r => r.kind === 'request_done')) {
+    const to = byId.get(r.recipient_id);
+    const actor = byId.get(r.actor_id);
+    const { data: t } = r.task_id
+      ? await admin.from('tasks').select('group_id, sub_title, title, deleted_at').eq('id', r.task_id).maybeSingle()
+      : { data: null };
+    const { data: q } = r.task_id
+      ? await admin.from('task_requests').select('done_note').eq('task_id', r.task_id).maybeSingle()
+      : { data: null };
+    if (!canReceive(to)) { await skip([r.id], '받을 사람이 없거나 메일 주소가 없습니다.'); continue; }
+    if (!t || t.deleted_at) { await skip([r.id], '업무가 삭제되었습니다.'); continue; }
+    const { data: g } = await admin.from('task_groups').select('title').eq('id', t.group_id).maybeSingle();
+    const name = t.sub_title || t.title;
+    await send([r.id], to, (r.test ? '[시험 발송] ' : '') + '[완료 보고] ' + name,
+      buildDoneMail({ actor: actor?.name || '', main: g?.title || '', name, note: q?.done_note || '', test: r.test }), actor);
+  }
+
   // ── 아침 마감 요약 ──
   const digests = rows.filter(r => r.kind === 'due_digest');
   if (digests.length) {
@@ -473,6 +512,15 @@ async function sendTaskMails(admin, token, profiles) {
   const meetingInProgress = r => (links || []).some(l => l.task_id === r.task_id && l.meetings && !l.meetings.deleted_at &&
     l.meetings.status === 'draft' && Date.now() - new Date(l.meetings.updated_at) < 5 * 60_000);
 
+  // 확인 요청 (migration 0019): 요청이 걸린 업무의 배정 메일은 '확인 요청' 메일로 보낸다
+  const { data: reqs } = await admin.from('task_requests').select('task_id, requested_by, done_at')
+    .in('task_id', [...taskById.keys()]);
+  const reqByTask = new Map((reqs || []).map(q => [q.task_id, q]));
+  const isRequest = r => {
+    const q = reqByTask.get(r.task_id);
+    return !!q && !q.done_at && (r.kind === 'requested' || q.requested_by === r.actor_id);
+  };
+
   const groupsToSend = new Map(); // 받는 사람 + 배정한 사람 + 종류 → 묶음
   let skipped = 0, deferred = 0;
   for (const r of rows) {
@@ -482,14 +530,15 @@ async function sendTaskMails(admin, token, profiles) {
     if (!t || t.deleted_at) why = '업무가 삭제되었습니다.';
     else if (r.kind !== 'test' && t.assignee_id !== r.recipient_id) why = '그 사이 담당자가 바뀌었습니다.';
     else if (!to || !to.active || !to.email || to.role === 'viewer') why = '받을 사람이 없거나 메일 주소가 없습니다.';
-    else if (r.kind !== 'test' && viaMeeting(r)) why = '회의록 메일에 포함되어 따로 보내지 않았습니다.';
+    else if (r.kind === 'requested' && !isRequest(r)) why = '확인 요청이 취소되었거나 이미 완료되었습니다.';
+    else if (r.kind === 'assigned' && !isRequest(r) && viaMeeting(r)) why = '회의록 메일에 포함되어 따로 보내지 않았습니다.';
     if (why) { await done([r.id], { status: 'skipped', error: why }); skipped++; continue; }
     if (r.kind !== 'test' && meetingInProgress(r)) {
       await done([r.id], { status: 'pending', claimed_at: null });
       deferred++;
       continue;
     }
-    const key = r.recipient_id + '|' + (r.actor_id || '') + '|' + r.kind;
+    const key = r.recipient_id + '|' + (r.actor_id || '') + '|' + (r.kind === 'test' ? 'test' : isRequest(r) ? 'request' : 'assigned');
     if (!groupsToSend.has(key)) groupsToSend.set(key, []);
     groupsToSend.get(key).push(r);
   }
@@ -501,6 +550,7 @@ async function sendTaskMails(admin, token, profiles) {
       const to = byId.get(list[0].recipient_id);
       const actor = byId.get(list[0].actor_id);
       const test = list[0].kind === 'test';
+      const request = !test && isRequest(list[0]);
       const items = list.map(r => taskById.get(r.task_id)).map(t => ({
         main: groupTitle.get(t.group_id) || '',
         sub: t.sub_title || t.title,
@@ -509,12 +559,14 @@ async function sendTaskMails(admin, token, profiles) {
         kpi: t.kpi_id,
         note: t.note,
       }));
-      const subject = (test ? '[시험 발송] ' : '') + '[업무 배정] ' +
-        (items.length > 1 ? (actor?.name ? actor.name + '님이 ' : '') + '업무 ' + items.length + '건을 배정했습니다' : items[0].sub || items[0].main);
+      const subject = (test ? '[시험 발송] ' : '') + (request ? '[확인 요청] ' : '[업무 배정] ') +
+        (items.length > 1
+          ? (actor?.name ? actor.name + '님이 ' : '') + '업무 ' + items.length + (request ? '건의 확인을 요청했습니다' : '건을 배정했습니다')
+          : items[0].sub || items[0].main);
       const err = await relay(token, {
         to: [to.email.trim()],
         subject,
-        html: buildTaskMail({ actor: actor?.name || '', tasks: items, test }),
+        html: buildTaskMail({ actor: actor?.name || '', tasks: items, test, request }),
         replyTo: actor?.email ? { email: actor.email, name: actor.name } : undefined,
       });
       if (err) { await done(ids, { status: 'failed', recipients: [to.email.trim()], error: err }); failed += ids.length; }

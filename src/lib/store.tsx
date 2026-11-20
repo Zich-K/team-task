@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AppData, Profile, Task, TaskView, ReportSettings, Kpi, KpiReview, Meeting, MeetingItem } from './types';
+import type { AppData, Profile, Task, TaskView, ReportSettings, Kpi, KpiReview, Meeting, MeetingItem, TaskRequest } from './types';
 import type { Backend, TaskInput } from './backend';
 import { toISODate, toViews } from './logic';
 
@@ -19,8 +19,13 @@ interface Ctx {
   holidays: Set<string>;
   profileName: (id: string | null) => string;
   reload: () => Promise<void>;
-  /** quiet: 우선순위·메모처럼 바로 반영하고 알림 없이 저장 */
-  saveTask: (t: TaskInput, opts?: { quiet?: boolean }) => Promise<void>;
+  /** quiet: 우선순위·메모처럼 바로 반영하고 알림 없이 저장. request: 저장하면서 담당자에게 확인 요청(팀장) */
+  saveTask: (t: TaskInput, opts?: { quiet?: boolean; request?: boolean }) => Promise<void>;
+  /** 그 업무에 걸린 확인 요청 */
+  requestOf: (taskId: string) => TaskRequest | undefined;
+  cancelRequest: (taskId: string) => Promise<void>;
+  ackRequest: (taskId: string) => Promise<void>;
+  reportDone: (taskId: string, note: string) => Promise<void>;
   /** 메인 업무 이름으로 묶음을 찾거나 새로 만든다 */
   ensureGroup: (title: string) => Promise<string>;
   deleteTask: (id: string) => Promise<void>;
@@ -59,6 +64,7 @@ export function AppProvider({ backend, initial, me, children, onToast }: {
 
   const views = useMemo(() => toViews(data.tasks, data.groups, data.profiles), [data]);
   const holidays = useMemo(() => new Set(data.holidays), [data.holidays]);
+  const requestByTask = useMemo(() => new Map((raw.requests || []).map(q => [q.task_id, q])), [raw.requests]);
   const profileName = useCallback((id: string | null) => raw.profiles.find(p => p.id === id)?.name || '', [raw.profiles]);
 
   // 여러 번 겹쳐 읽을 때는 가장 나중에 시작한 것만 화면에 반영한다 (먼저 시작한 느린 응답이 최신 내용을 덮지 않게)
@@ -108,12 +114,24 @@ export function AppProvider({ backend, initial, me, children, onToast }: {
       const before = t.id ? raw.tasks.find(x => x.id === t.id) : undefined;
       if (t.id) setData(d => ({ ...d, tasks: d.tasks.map(x => (x.id === t.id ? { ...x, ...t } : x)) }));
       try {
-        await run(() => backend.saveTask(t), opts?.quiet ? undefined : '✓ 저장되었습니다');
+        // 확인 요청만 실패하면 업무 저장은 실패로 알리지 않는다 (다시 누르면 같은 업무가 또 생기므로)
+        let reqErr = '';
+        await run(async () => {
+          const saved = await backend.saveTask(t);
+          if (opts?.request && me) {
+            try { await backend.createRequest(saved.id, me.id); } catch (e: any) { reqErr = e?.message || String(e); }
+          }
+        }, opts?.quiet || opts?.request ? undefined : '✓ 저장되었습니다');
+        if (opts?.request) onToast(reqErr ? '업무는 저장했지만 확인 요청을 보내지 못했습니다: ' + reqErr : '✓ 저장하고 확인 요청을 보냈습니다');
       } catch (e) {
         if (before) setData(d => ({ ...d, tasks: d.tasks.map(x => (x.id === before.id ? before : x)) }));
         throw e;
       }
     },
+    requestOf: id => requestByTask.get(id),
+    cancelRequest: id => run(() => backend.cancelRequest(id), '확인 요청을 취소했습니다'),
+    ackRequest: id => run(() => backend.ackRequest(id), '✓ 확인했습니다'),
+    reportDone: (id, note) => run(() => backend.reportDone(id, note), '✓ 완료 보고했습니다'),
     deleteTask: id => run(() => backend.deleteTask(id), '✓ 삭제되었습니다'),
     saveReportSettings: s => run(() => backend.saveReportSettings(s), '✓ 저장되었습니다'),
     saveKpi: (k, o) => run(() => backend.saveKpi(k, o), '✓ 저장되었습니다'),

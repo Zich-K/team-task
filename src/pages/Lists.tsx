@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
 import type { TaskView } from '../lib/types';
-import { addDays, fmtDate, formatWeekLabel, getMonday, isLongRunning, normTitle, parseDate, sundayOf, taskInWeek, toISODate } from '../lib/logic';
+import { addDays, fmtDate, formatWeekLabel, getMonday, isLongRunning, isStalled, normTitle, parseDate, STALL_DAYS, stalledDays, sundayOf, taskInWeek, toISODate } from '../lib/logic';
 import { GroupedTable } from '../components/GroupedTable';
+import { RequestsCard } from '../components/Requests';
 import { GroupList, StatusPicker } from '../components/GroupList';
 import { Avatar, Legend, Metric, Seg, Toggle, titleOf } from '../components/ui';
 
@@ -106,7 +107,7 @@ export function Dashboard({ search, onEdit, go, onAdd }: PageProps) {
   const [focus, setFocus] = useState<Focus>('open');
   const [member, setMember] = useState('');
   const [kpi, setKpi] = useState('');
-  const [attn, setAttn] = useState<'late' | 'week' | 'long'>('late');
+  const [attn, setAttn] = useState<'late' | 'week' | 'long' | 'stall'>('late');
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const isLate = (t: TaskView) => t.status !== '완료' && !!t.end_date && parseDate(t.end_date)! < today;
   const sun = sundayOf(getMonday(today));
@@ -132,9 +133,10 @@ export function Dashboard({ search, onEdit, go, onAdd }: PageProps) {
     late: views.filter(isLate),
     week: views.filter(dueThisWeek),
     long: views.filter(t => isLongRunning(t)),
+    stall: views.filter(t => isStalled(t)),
   };
   const attnList = [...attnLists[attn]].filter(t => !member || t.assignee_id === member)
-    .sort((a, b) => (a.end_date || '').localeCompare(b.end_date || ''));
+    .sort((a, b) => (attn === 'stall' ? a.updated_at.localeCompare(b.updated_at) : (a.end_date || '').localeCompare(b.end_date || '')));
 
   const card = (f: Focus, label: string, value: number, sub: string, tone?: string) => (
     <button className={`card metric metric-btn${tone ? ' ' + tone : ''}${focus === f ? ' on' : ''}`} onClick={() => setFocus(focus === f ? 'open' : f)}>
@@ -152,13 +154,17 @@ export function Dashboard({ search, onEdit, go, onAdd }: PageProps) {
         {card('done', '완료', counts.done, '전체 기준', 'green')}
       </div>
 
+      <RequestsCard onEdit={onEdit} />
+
       <div className="two-col" style={{ marginBottom: 20 }}>
         <div className="card">
           <div className="card-head">
             <span className="card-title">챙겨야 할 업무</span><span className="spacer" />
             <Seg value={attn} onChange={setAttn} options={[
-              ['late', `마감 지남 ${attnLists.late.length}`], ['week', `이번 주 마감 ${attnLists.week.length}`], ['long', `3주 이상 ${attnLists.long.length}`]]} />
+              ['late', `마감 지남 ${attnLists.late.length}`], ['week', `이번 주 마감 ${attnLists.week.length}`], ['long', `3주 이상 ${attnLists.long.length}`],
+              ['stall', `멈춤 ${attnLists.stall.length}`]]} />
           </div>
+          {attn === 'stall' && <div className="small muted attn-hint">진행 중인데 {STALL_DAYS}일 넘게 아무것도 바뀌지 않은 업무입니다. 상태나 메모를 고치면 목록에서 빠집니다.</div>}
           <div className="attn-list">
             {attnList.map(t => {
               const d = t.end_date ? Math.round((parseDate(t.end_date)!.getTime() - today.getTime()) / 86400000) : null;
@@ -166,14 +172,16 @@ export function Dashboard({ search, onEdit, go, onAdd }: PageProps) {
                 <div key={t.id} className="attn-row" onClick={() => onEdit(t)}>
                   <Avatar name={t.member} color={data.profiles.find(p => p.id === t.assignee_id)?.color} />
                   <div className="attn-main"><div className="attn-t">{t.sub_title || t.title}</div><div className="small muted">{t.mainTitle}</div></div>
-                  <span className={`dday${d !== null && d < 0 ? ' late' : d === 0 ? ' today' : ''}`}>
-                    {d === null ? '-' : d < 0 ? `${-d}일 지남` : d === 0 ? '오늘' : `D-${d}`}
-                  </span>
+                  {attn === 'stall'
+                    ? <span className="dday">{stalledDays(t)}일째 그대로</span>
+                    : <span className={`dday${d !== null && d < 0 ? ' late' : d === 0 ? ' today' : ''}`}>
+                      {d === null ? '-' : d < 0 ? `${-d}일 지남` : d === 0 ? '오늘' : `D-${d}`}
+                    </span>}
                   <StatusPicker t={t} />
                 </div>
               );
             })}
-            {!attnList.length && <div className="empty">{attn === 'late' ? '마감이 지난 업무가 없습니다 👍' : '해당 업무가 없습니다'}</div>}
+            {!attnList.length && <div className="empty">{attn === 'late' ? '마감이 지난 업무가 없습니다 👍' : attn === 'stall' ? '멈춘 업무가 없습니다 👍' : '해당 업무가 없습니다'}</div>}
           </div>
         </div>
         <div className="card">

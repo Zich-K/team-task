@@ -1,6 +1,6 @@
 // 가상 데이터 (?demo). 실제 팀원·업무와 무관한 예시. 저장은 브라우저 메모리에서만.
 import type { Backend, TaskInput } from './backend';
-import type { AppData, Task, TaskGroup, Kpi, Profile, Evaluation, EvaluationItem, Meeting, MeetingItem } from './types';
+import type { AppData, Task, TaskGroup, Kpi, Profile, Evaluation, EvaluationItem, Meeting, MeetingItem, TaskRequest } from './types';
 import { addDays, getMonday, normTitle, toISODate } from './logic';
 
 let seq = 1;
@@ -132,8 +132,18 @@ function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationIte
     return { id: `mi${i}`, meeting_id: 'm1', content, assignee_id: who, due_date: t.end_date, task_id: t.id, sort_order: i };
   });
 
+  // 확인 요청 예시 (팀장 박지훈 → 팀원): 확인 전 1 · 확인함 1 · 완료 보고 1
+  const openOf = (who: string) => tasks.filter(t => t.assignee_id === who && t.status !== '완료' && !t.deleted_at);
+  const doneOf = (who: string) => tasks.filter(t => t.assignee_id === who && t.status === '완료');
+  const ago = (d: number) => addDays(today, -d).toISOString();
+  const requests: TaskRequest[] = [];
+  const r1 = openOf('p2')[0], r2 = openOf('p3')[0], r3 = doneOf('p2').at(-1);
+  if (r1) requests.push({ task_id: r1.id, requested_by: 'p1', requested_at: ago(1), acked_at: null, done_at: null, done_note: '' });
+  if (r2) requests.push({ task_id: r2.id, requested_by: 'p1', requested_at: ago(3), acked_at: ago(2), done_at: null, done_note: '' });
+  if (r3) requests.push({ task_id: r3.id, requested_by: 'p1', requested_at: ago(5), acked_at: ago(5), done_at: ago(1), done_note: '자료 회신 받아 반영 완료했습니다.' });
+
   return {
-    profiles, groups: live, kpis, kpiOwners, tasks, events: [],
+    profiles, groups: live, kpis, kpiOwners, tasks, events: [], requests,
     holidays: ['2026-10-03', '2026-10-09', '2026-12-25'],
     reportSettings: { last: {}, this: {} },
     reviews: [{ kpi_id: 'K5', profile_id: 'p2', year: 2026, period: 'Q3', self_grade: '우수',
@@ -156,6 +166,8 @@ export const demoBackend: Backend = {
       const t = db.tasks.find(x => x.id === input.id)!;
       Object.assign(t, input, { updated_at: now() });
       if (input.status === '완료' && !t.completed_at) t.completed_at = now();
+      // 실제 DB 와 같게: 업무를 '완료'로 바꾸면 확인 요청도 완료 보고로 본다
+      if (input.status === '완료') db.requests.forEach(q => { if (q.task_id === t.id && !q.done_at) Object.assign(q, { done_at: now(), acked_at: q.acked_at || now() }); });
       return structuredClone(t);
     }
     const t: Task = {
@@ -258,7 +270,24 @@ export const demoBackend: Backend = {
     return structuredClone(ev);
   },
   async taskHistory() { return []; },
+  async createRequest(taskId, requestedBy) {
+    db.requests = db.requests.filter(q => q.task_id !== taskId);
+    db.requests.push({ task_id: taskId, requested_by: requestedBy, requested_at: now(), acked_at: null, done_at: null, done_note: '' });
+  },
+  async cancelRequest(taskId) { db.requests = db.requests.filter(q => q.task_id !== taskId); },
+  async ackRequest(taskId) {
+    const q = db.requests.find(x => x.task_id === taskId);
+    if (q && !q.acked_at) q.acked_at = now();
+  },
+  async reportDone(taskId, note) {
+    const q = db.requests.find(x => x.task_id === taskId);
+    if (!q) throw new Error('내가 받은 확인 요청이 아닙니다');
+    Object.assign(q, { acked_at: q.acked_at || now(), done_note: note.trim().slice(0, 500) });
+    await demoBackend.saveTask({ id: taskId, group_id: db.tasks.find(t => t.id === taskId)!.group_id, status: '완료' });
+    if (!q.done_at) q.done_at = now();
+  },
 };
 
-// ?demo&viewer 로 열면 조회 권한(대표) 화면
-export const DEMO_PROFILE_ID = new URLSearchParams(location.search).has('viewer') ? 'p4' : 'p1';
+// ?demo&viewer 로 열면 조회 권한(대표) 화면, ?demo&member 로 열면 팀원(이수진) 화면
+const DEMO_Q = new URLSearchParams(location.search);
+export const DEMO_PROFILE_ID = DEMO_Q.has('viewer') ? 'p4' : DEMO_Q.has('member') ? 'p2' : 'p1';

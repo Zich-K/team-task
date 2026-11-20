@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import type {
   AppData, Task, TaskGroup, Kpi, ReportSettings, Profile, Evaluation, EvaluationItem, EvalPeriod, KpiOwner, KpiReview,
-  Meeting, MeetingItem,
+  Meeting, MeetingItem, TaskRequest,
 } from './types';
 
 const MEETING_FIELDS = ['title', 'series', 'meeting_at', 'attendee_ids', 'external_attendees', 'group_id', 'agenda', 'decisions', 'notes', 'status'] as const;
@@ -45,6 +45,12 @@ export interface Backend {
   listEvaluations(): Promise<{ evaluations: Evaluation[]; items: EvaluationItem[] }>;
   saveEvaluation(e: { profile_id: string; year: number; period: EvalPeriod } & Partial<Evaluation>, items: Omit<EvaluationItem, 'evaluation_id'>[]): Promise<Evaluation>;
   taskHistory(taskId: string): Promise<{ changed_at: string; changed_by: string | null; before: unknown; after: unknown }[]>;
+  /** 확인 요청 (팀장): 걸기·취소 */
+  createRequest(taskId: string, requestedBy: string): Promise<void>;
+  cancelRequest(taskId: string): Promise<void>;
+  /** 확인 요청 (담당자): [확인] · [완료 보고] (업무는 '완료'가 됨) */
+  ackRequest(taskId: string): Promise<void>;
+  reportDone(taskId: string, note: string): Promise<void>;
 }
 
 async function all<T>(table: string, filter?: (q: any) => any, columns = '*'): Promise<T[]> {
@@ -75,7 +81,7 @@ export const supabaseBackend: Backend = {
   async loadAll() {
     // 화면에서 쓰는 것만 읽는다 (저장할 때마다 다시 읽으므로 가볍게):
     // 업무의 '시트 원본 보관' 칸(legacy)은 화면에서 쓰지 않고, 일정(calendar_events)은 새 사이트에 화면이 없다 — DB 에는 그대로 있다
-    const [profiles, groups, kpis, kpiOwners, tasks, holidays, settings, reviews, meetings, meetingItems] = await Promise.all([
+    const [profiles, groups, kpis, kpiOwners, tasks, holidays, settings, reviews, meetings, meetingItems, requests] = await Promise.all([
       all<Profile>('profiles', q => q.order('sort_order')),
       all<TaskGroup>('task_groups', q => q.is('merged_into', null)),
       all<Kpi>('kpis', q => q.order('sort_order')),
@@ -87,10 +93,12 @@ export const supabaseBackend: Backend = {
       all<KpiReview>('kpi_reviews'),
       all<Meeting>('meetings', q => q.is('deleted_at', null).order('meeting_at', { ascending: false })),
       all<MeetingItem>('meeting_items', q => q.order('sort_order')),
+      // 확인 요청 표가 아직 없는 DB(변경 적용 전)에서도 나머지 화면은 그대로 뜨게
+      all<TaskRequest>('task_requests', q => q.order('requested_at')).catch(() => [] as TaskRequest[]),
     ]);
     const rs = settings[0]?.value || {};
     return {
-      profiles, groups, kpis, kpiOwners, tasks, events: [], reviews, meetings, meetingItems,
+      profiles, groups, kpis, kpiOwners, tasks, events: [], reviews, meetings, meetingItems, requests,
       holidays: holidays.map(h => h.day),
       reportSettings: { last: rs.last || {}, this: rs.this || {} },
     };
@@ -215,5 +223,19 @@ export const supabaseBackend: Backend = {
   async taskHistory(taskId) {
     return must(await supabase.from('task_history').select('changed_at, changed_by, before, after')
       .eq('task_id', taskId).order('changed_at', { ascending: false }));
+  },
+  async createRequest(taskId, requestedBy) {
+    // 끝난 요청이 있으면 지우고 새로 건다 (다시 요청)
+    must(await supabase.from('task_requests').delete().eq('task_id', taskId).not('done_at', 'is', null));
+    must(await supabase.from('task_requests').insert({ task_id: taskId, requested_by: requestedBy }));
+  },
+  async cancelRequest(taskId) {
+    must(await supabase.from('task_requests').delete().eq('task_id', taskId));
+  },
+  async ackRequest(taskId) {
+    must(await supabase.rpc('task_request_ack', { p_task: taskId }));
+  },
+  async reportDone(taskId, note) {
+    must(await supabase.rpc('task_request_done', { p_task: taskId, p_note: note }));
   },
 };

@@ -150,6 +150,18 @@ export interface MeetingItem {
   sort_order: number;
 }
 
+/** 확인 요청 (팀장 → 팀원). 업무 하나에 하나 */
+export interface TaskRequest {
+  task_id: string;
+  requested_by: string;
+  requested_at: string;
+  /** 팀원이 [확인]을 누른 때 */
+  acked_at: string | null;
+  /** 완료 보고(또는 업무를 '완료'로 바꾼) 때 */
+  done_at: string | null;
+  done_note: string;
+}
+
 /** 화면에서 쓰는 업무: 묶음 이름·담당자 이름을 붙인 형태 */
 export interface TaskView extends Task {
   mainTitle: string;
@@ -168,4 +180,5 @@ export interface AppData {
   reviews: KpiReview[];
   meetings: Meeting[];
   meetingItems: MeetingItem[];
+  requests: TaskRequest[];
 }

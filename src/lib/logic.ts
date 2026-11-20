@@ -84,6 +84,11 @@ export function getTaskWeekNum(start: string | null, now = new Date()): number {
   return Math.floor((now.getTime() - s.getTime()) / (7 * DAY)) + 1;
 }
 export const isLongRunning = (t: Task, now = new Date()) => t.status !== '완료' && getTaskWeekNum(t.start_date, now) >= 3;
+/** 멈춘 업무: '진행 중'인데 2주(14일) 넘게 아무것도 바뀌지 않음 (2026-11 — CRM '챙길 거래처' 발상) */
+export const STALL_DAYS = 14;
+export const stalledDays = (t: Task, now = new Date()) =>
+  t.status === '진행 중' ? Math.floor((now.getTime() - new Date(t.updated_at).getTime()) / DAY) : 0;
+export const isStalled = (t: Task, now = new Date()) => stalledDays(t, now) >= STALL_DAYS;
 export const isNewTask = (t: Task, now = new Date()) => now.getTime() - new Date(t.created_at).getTime() < 7 * DAY;
 /** 최근 3영업일 안에 수정됨. 등록 직후 값(수정 없음)은 제외 */
 export function isRecentlyModified(t: Task, holidays: Set<string>, now = new Date()): boolean {

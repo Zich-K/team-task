@@ -588,3 +588,30 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; }
   .print-table thead { display: table-header-group; }
   .metric .value { font-size: 18px; }
 }
+
+/* ── 확인 요청 (2026-11) ── */
+.req-tag { display: inline-flex; align-items: center; font-size: 10.5px; font-weight: 700; border-radius: 99px; padding: 0 7px; margin-left: 6px; border: 1px solid transparent; white-space: nowrap; line-height: 18px; }
+.req-tag.req-new { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+.req-tag.req-acked { background: var(--info-soft); color: var(--info); border-color: #c9d7ee; }
+.req-tag.req-done { background: var(--green-soft); color: var(--green); border-color: var(--green-line); }
+.attn-row .req-tag { margin-left: 0; }
+.req-row-btns { display: inline-flex; gap: 6px; flex-shrink: 0; }
+.req-panel { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 4px 0 12px; background: var(--surface-2); }
+.req-panel.req-new { border-color: var(--warn-line); background: var(--warn-soft); }
+.req-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-3); }
+.req-step.on { color: var(--text); }
+.req-arrow { color: var(--text-3); }
+.req-note { margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.req-actions { display: flex; gap: 6px; margin-top: 8px; }
+.req-ask { gap: 8px; align-items: flex-start; margin: 0 0 12px; padding: 9px 12px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--text-2); }
+.req-ask input { margin-top: 2px; }
+/* 멈춘 업무: 진행 중인데 14일 넘게 바뀐 것 없음 */
+.tag-stall { font-size: 10.5px; font-weight: 700; color: var(--text-2); background: var(--surface-3); border-radius: 99px; padding: 0 6px; margin-left: 6px; white-space: nowrap; }
+.attn-hint { padding: 8px 16px 0; }
+@media (max-width: 640px) {
+  .attn-row:has(.req-row-btns) { flex-wrap: wrap; }
+  .req-row-btns { width: 100%; justify-content: flex-end; }
+}
+
+/* 잘린 글씨에 마우스를 올리면 전체 내용 (MDD 와 같은 모양) */
+.overflow-tip { position: fixed; z-index: 3000; pointer-events: none; padding: 6px 10px; border-radius: 8px; background: rgba(33, 37, 41, 0.78); color: #fff; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-all; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); backdrop-filter: blur(2px); }

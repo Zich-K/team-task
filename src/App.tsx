@@ -9,7 +9,14 @@ import { Avatar, Icon, titleOf } from './components/ui';
 import { TaskModal, type TaskDraft } from './components/TaskModal';
 import { Dashboard, Members, Team, type PageProps } from './pages/Lists';
 import { InstallButton } from './components/InstallButton';
+import { OverflowTip } from './components/OverflowTip';
 import { Login } from './pages/Login';
+
+/**
+ * 사내 웹호스팅(DW) 빌드: http 주소라 '앱 설치'(홈 화면 아이콘)가 동작하지 않고, 사내망 전용이라 휴대폰 데이터로는 열리지 않는다.
+ * 그래서 설치 버튼·안내를 숨긴다 (2026-11 사용자 결정). 외부 접속이 승인되고 https 가 되면 다시 켠다.
+ */
+const SHOW_INSTALL = import.meta.env.VITE_DW !== '1';
 
 /**
  * 처음 보이는 화면(대시보드·팀원별 업무·팀 합본)만 함께 받고, 나머지 메뉴는 누를 때 받는다 (2026-11 점검).
@@ -85,6 +92,7 @@ export default function App() {
     <>
       {IS_DEMO ? <Suspense fallback={<Splash />}><DemoApp onToast={onToast} /></Suspense> : <AuthGate onToast={onToast} />}
       <Toaster />
+      <OverflowTip />
     </>
   );
 }
@@ -190,7 +198,7 @@ function Shell({ me }: { me: Profile }) {
           )}
           <span className="spacer" />
           {showSearch && <div className="search">{Icon.search}<input className="input" placeholder="업무·담당자·KPI 검색" value={search} onChange={e => setSearch(e.target.value)} /></div>}
-          <InstallButton />
+          {SHOW_INSTALL && <InstallButton />}
           {canWrite && <button className="btn btn-primary" onClick={() => setDraft({})}>{Icon.plus}<span className="hide-sm">업무 추가</span></button>}
           <div className="user">
             <button className="user-btn" onClick={() => setUserMenu(!userMenu)} aria-label="내 정보"><Avatar name={me.name} color={me.color} size={30} /></button>
@@ -199,7 +207,7 @@ function Shell({ me }: { me: Profile }) {
                 <div style={{ position: 'fixed', inset: 0, zIndex: 150 }} onClick={() => setUserMenu(false)} />
                 <div className="menu user-menu">
                   <div style={{ padding: '6px 8px' }}><b>{me.name}</b><div className="small muted">{titleOf(me)}{me.email ? ` · ${me.email}` : ''}</div></div>
-                  <a className="menu-link" href={`${import.meta.env.BASE_URL}install.html`}>휴대폰 홈 화면에 추가하는 방법</a>
+                  {SHOW_INSTALL && <a className="menu-link" href={`${import.meta.env.BASE_URL}install.html`}>휴대폰 홈 화면에 추가하는 방법</a>}
                   {!IS_DEMO && <button onClick={() => supabase.auth.signOut()}>로그아웃</button>}
                 </div>
               </>

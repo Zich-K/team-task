@@ -269,7 +269,7 @@ function DataTools() {
     <div className="two-col">
       <div className="card card-pad">
         <div className="card-title" style={{ marginBottom: 6 }}>엑셀로 내려받기</div>
-        <p className="small muted" style={{ marginBottom: 12 }}>전체 업무를 엑셀 파일로 저장합니다 (기존 구글시트와 같은 칸 구성).</p>
+        <p className="small muted" style={{ marginBottom: 12 }}>전체 업무를 엑셀 파일로 저장합니다 (기존 구글시트와 같은 칸 구성, 쓰지 않던 '막힌 점' 칸은 뺌).</p>
         <button className="btn" onClick={() => exportExcel(app.views, app.data)}>{Icon.download} 내려받기</button>
       </div>
       <div className="card card-pad">

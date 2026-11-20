@@ -27,7 +27,8 @@ export async function exportExcel(views: TaskView[], data: AppData) {
     { header: 'member', key: 'member', width: 10 }, { header: 'status', key: 'status', width: 9 },
     { header: 'start', key: 'start', width: 12 }, { header: 'end', key: 'end', width: 12 },
     { header: 'note', key: 'note', width: 30 }, { header: 'createdAt', key: 'createdAt', width: 12 },
-    { header: 'priority', key: 'priority', width: 8 }, { header: 'blockNote', key: 'blockNote', width: 20 },
+    // 예전 시트의 'blockNote(막힌 점)' 칸은 새 사이트에 입력 화면이 없고 한 건도 쓰이지 않아 뺐다 (2026-11 사용자 결정)
+    { header: 'priority', key: 'priority', width: 8 },
     { header: 'kpiId', key: 'kpiId', width: 8 }, { header: 'kpi', key: 'kpi', width: 36 },
   ];
   const kpi = new Map(data.kpis.map(k => [k.id, k.title]));
@@ -35,7 +36,7 @@ export async function exportExcel(views: TaskView[], data: AppData) {
     id: t.legacy_id || t.id, mainTitle: t.mainTitle, subTitle: t.sub_title, title: t.title, member: t.member,
     // 등록일은 한국 시간 기준 날짜 (오전 9시 전에 등록한 업무가 전날로 나오지 않게)
     status: t.status, start: t.start_date || '', end: t.end_date || '', note: t.note, createdAt: toISODate(new Date(t.created_at)),
-    priority: t.priority ?? '', blockNote: t.block_note, kpiId: t.kpi_id || '', kpi: kpi.get(t.kpi_id || '') || '',
+    priority: t.priority ?? '', kpiId: t.kpi_id || '', kpi: kpi.get(t.kpi_id || '') || '',
   }));
   ws.getRow(1).font = { bold: true };
   ws.views = [{ state: 'frozen', ySplit: 1 }];
