@@ -1,0 +1,97 @@
+# 업무관리 (team-task) — 작업 안내 (새 대화가 먼저 읽는 문서)
+
+공통 원칙(호칭·한국어·질문 수·배포는 요청 시·비밀값·배포 확인 등)은 `..\CLAUDE.md` 에 있다. 여기는 **업무관리에만 해당하는 것**만 적는다.
+기준일: 2026-12-08 (마지막 코드 작업 2026-11-26).
+
+## 1. 한 줄 요약 · 목적 · 사용자
+- 팀장님 팀(영업추진팀)의 **팀 업무관리 사이트 현대화 + 구글시트 → Supabase 이관.** 2026-10-13 시작. MDD와 별개 프로젝트.
+- 예전 구조: `index.html` 한 파일 + Google Apps Script 웹앱(소스 미확인) + 구글시트, 로그인 없음. → 새 구조: React 화면 + Supabase(로그인·DB·메일).
+- 사용자: 팀원 + 팀장(=팀장님 본인) + 조회 권한 대표님(경영기획부문). 직책 팀원/팀장/실장(실장·팀장 = 관리 권한)/대표(조회만).
+- 기능: 업무(메인 업무·서브 업무), 회의록(결정·할 일 → 업무로), KPI 작성→제출→팀장 승인, 분기 평가(근거 제시·AI 근거), 리포트, 확인 요청, 알림 메일.
+- 예전 사이트·구글시트는 **지우지 않고 그대로 둔다** (전환은 별도 확인).
+
+## 2. 폴더 구조
+- `src/` 화면 — `App.tsx`(위쪽 탭·상단 바로가기), `pages/`(Admin·Evaluation·KpiSuggest·Lists·Login·Meetings·MyKpi·Perf·Report), `components/`(GroupList·TaskModal·Requests·OverflowTip·InstallButton 등)
+- `src/lib/` — `logic.ts`(예전 사이트의 판단 규칙 그대로: 주차·3주 이상 진행 등, `logic.test.ts` 시험), `store.tsx`(데이터 상태), `backend.ts`(DB 호출), `demo.ts`(예시 화면 가상 데이터), `supabase.ts`(VITE_DW=1 이면 사내 서버 사용), `excel.ts`, `evidence.ts`
+- `supabase/migrations/` 0001~0020 DB 구조·권한 (0019 = 운영 **미적용**, 0020 = 운영 적용 11/26)
+- `supabase/functions/` — `meeting-mail`(메일 전부), `register`(첫 비밀번호 만들기), `reset-login`, `ai-evidence`(팀장 전용, ANTHROPIC_API_KEY), `legacy-sync`(시트→DB, **11/16 중지**)
+- `scripts/publish-v2.ps1` 게시 스크립트 · `scripts/verify.sql` 시트 대조(이관 검증용)
+- `legacy/` 예전 사이트 원본(index.html·install.html) — 보관용
+- `public/` 앱 설치(PWA) 파일: manifest.json·sw.js·install.html·아이콘
+- `.github/workflows/deploy.yml` — **전환용, 지금은 안 씀** (Pages 소스를 "GitHub Actions"로 바꿔야 동작)
+- 브랜치: **`v2` = 개발**(여기서 작업), `main` = 게시용(루트 = 예전 사이트, `v2/` 폴더 = 새 사이트). 로컬 `main` 은 오래돼 있으니 쓰지 않는다(스크립트가 origin/main 기준으로 처리).
+- 함께 쓰는 폴더: `..\team-task-dw` = 사내망 보기 전용 사본 서버 (그 폴더의 CLAUDE.md 참고)
+
+## 3. 운영 정보
+- **외부망 사이트(팀이 실제 입력하는 곳):** https://zich-k.github.io/team-task/v2/ — GitHub Pages (저장소 github.com/Zich-K/team-task, main 브랜치 `v2/` 폴더)
+- **예전 사이트:** https://zich-k.github.io/team-task/ (main 루트 index.html + Apps Script + 구글시트) — 손대지 않음. Apps Script 는 읽기(get*) 호출만.
+- **업무관리는 Cloudflare가 아니다.** 공통 문서의 `npm run deploy`/wrangler 는 CRM·MDD 기준 — 여기선 쓰지 않는다.
+- **DB:** Supabase 프로젝트 `team-task` (ref `dmoeobuhhtvwggwqjmqo`, 서울, 무료). MDD Supabase와 다른 프로젝트(메일 중계만 MDD 쪽).
+  - 예약 작업: 평일 08:30 마감 요약 `due-digest-weekday`, 메일 발송 안전망. 시트 동기화 `legacy-sync-30min` 은 11/16 해제.
+- **사내망 사본:** http://apps.computer.co.kr/team-task/ (DW 웹호스팅, 사내망·VPN 전용) — 외부망에서 10분마다 한 방향 복사, **보기 전용**. 코드는 `..\team-task-dw`.
+- **배포 절차** (팀장님 "배포해" 후에만):
+  1. DB 변경이 있으면 migration 을 운영에 먼저 적용 → 적용 전후 건수 대조
+  2. `meeting-mail` 등 함수가 바뀌었으면 배포 → **verify_jwt 값 확인**(meeting-mail 은 true 로 운영) + 시험 발송(kind=test, 팀장님 주소로만)
+  3. `powershell -File scripts/publish-v2.ps1` — `/team-task/v2/` 로 빌드 → `%LOCALAPPDATA%\team-task-publish`(origin/main 작업 사본)의 `v2/` 만 교체 → v2 밖 파일이 바뀌면 중단 → main 에 push
+  4. 운영에 새 표가 생겼으면 사내 사본도: `dw_export`(운영 함수) + team-task-dw `lib/importer.js` TABLES + 사내 DB 구조 셋 다 반영, 화면은 team-task-dw 에서 다시 빌드해 사내 배포
+- **배포 확인:** Pages 반영까지 1~2분. https://zich-k.github.io/team-task/v2/ 의 실제 번들을 Node 스크립트로 받아 이번 변경 문구(한글은 \uXXXX 디코딩)가 들어갔는지 확인 후 보고.
+- **비밀값 위치 (값은 출력 금지):** `.env`(Supabase 주소·공개 키), `.env.dwhost`(사내 배포 주소·토큰·사내 DB 접속, gitignore), Supabase Secrets(ANTHROPIC_API_KEY), 운영 DB `private_settings.mail_relay_token`, 사내 DB `dw.server_settings`(복사 열쇠).
+- **메일:** `meeting-mail` 함수 하나가 전부 보냄 → **MDD Supabase의 `mail-relay` 함수 경유**(회사 MS365 앱 정보가 MDD에만 있음, noreply@ 발송). 열쇠 = team-task `private_settings.mail_relay_token` ↔ MDD `mdd_mail_relay_clients`(sha256). 회사 밖 주소는 400으로 거절.
+  - 대기열 표: `meeting_mails`(회의록) · `task_mails`(업무 배정·확인 요청) · `notice_mails`(남이 내 업무 변경·평가 공개·마감 요약·완료 보고)
+  - **메일이 안 온다 → 해당 대기열의 status/error 부터 본다.** 알림 3종 스위치 `notice_mail_on`(11/17 켬, 끄려면 'false').
+
+## 4. 개발·검증 방법
+- 개발 서버: `npm run dev` (포트 5180) 또는 preview_start 이름 **"team-task"** (`.claude/launch.json`). **CRM 개발 서버도 5180 — 동시에 띄우지 않는다.**
+- 예시 화면(가상 데이터, DB 접근 없음): `http://localhost:5180/team-task/?demo`(팀장) · `?demo&member`(팀원) · `?demo&viewer`(대표). 팀장님 확인은 이 화면 캡처로.
+- 점검: `npm test`(vitest) · `npm run typecheck` · `npm run build`. 화면을 바꾸면 **375px 폭으로 전 탭** 확인.
+- 운영 DB에서 시험하지 않는다. 사내 DB는 지금 10분마다 통째로 덮어쓰는 사본이라 시험 장소로도 부적합(11/20 엔 복사 전 사내 DB에서 되돌리기 시험을 했었음).
+- 사내 사본 데이터 대조: team-task-dw `scripts/data-digest.sql` 을 양쪽에서(timezone UTC, collate "C").
+- 함수는 Deno용 JS(`index.js`). 사내 서버는 이를 Node용 `.mjs` 로 변환해 씀(team-task-dw `scripts/sync.js`).
+
+## 5. 화면·용어 스타일
+- 메뉴는 **위쪽 탭**(왼쪽 사이드바 아님 — 예전 사이트처럼). 휴대폰도 PC와 똑같이 모든 기능 동작.
+- 탭: 대시보드 · 팀원별 업무 · 팀 합본 · 회의록 | 주간 리포트 · 성과 리포트 | 내 KPI(팀장은 "KPI 작성·승인") · KPI 평가(팀원은 "내 평가") | 관리. 대표는 대시보드·팀원별 업무·팀 합본·회의록·성과 리포트만.
+- 상단 바로가기 3개: KPI WEB(https://kpiweb-v3.vercel.app/) · 재고리스크 위원회 · Mega Deal Desk. 휴대폰에서도 한 줄 유지.
+- 이름: 사이트 "팀 업무 관리", 설치 앱 아이콘 이름 "업무관리"(시범판도 같은 이름 — 팀장님 요청).
+- 용어: 메인 업무 / 서브 업무, 확인 요청, 멈춘 업무(진행 중 + 14일 변경 없음), 평가 등급 탁월+/탁월/우수/미흡/매우미흡(종합 등급 없음, 종합 의견만).
+- 날짜는 **한국 시간 기준**(UTC로 자르면 오전 9시 전 입력이 전날이 됨 — 실제 버그였음).
+
+## 6. 업무관리 고유 원칙
+- **11/16부터 새 사이트 DB가 원본.** 시트·예전 사이트에 입력해도 새 사이트로 안 넘어옴. 시트 동기화(legacy-sync)는 다시 켜지 않는다(새 사이트 수정을 시트 값으로 되돌렸음).
+- 예전 사이트(main 루트)·구글시트는 그대로 유지. **예전 주소 교체(전환)·Pages 소스 Actions 전환은 다시 확인받고** 진행.
+- 시트 흔적이 남은 DB(legacy-sync 함수·calendar_events·legacy_id)는 운영 데이터 — 지우지 않는다.
+- **사내망은 보기 전용, 양방향 안 함**(11/26 결정). 입력은 외부망에서만.
+- 평가: 점수는 팀장이 매기고 시스템은 근거(KPI 연계 업무 1~N번, 일상 업무 N+1~)만 제시. 팀원은 본인 공개 평가만 봄. AI 근거는 팀장 전용.
+- KPI 연결은 메인 업무 단위 기본값 + 서브 업무 상속. 빠진 연결은 **제안 후 확인 시에만** 반영.
+- 팀원 간 수정 범위는 지금처럼 전체 허용. 대표님께 업무 지시 기능은 보류(넣더라도 팀장 경유/의견만).
+- **다시 꺼내지 말 것(팀장님이 정함):** KPI 제출·승인 알림 메일(안 고름), 팀장의 팀원 KPI 수정 시 자동 승인(의도), 삭제된 KPI에 연결된 업무의 연계율(그대로), KPI 투입 지도(안 함), 주간 브리핑 탭(삭제됨).
+- 조직별 비밀값(토큰·DB·AI 키)은 코드·git에 넣지 않는다.
+
+## 7. 지금까지 결정된 것
+- 2026-10-13 1차 이관: 업무 362·KPI 10·일정 3, verify.sql 칸별 대조 전부 일치. 평가 5단계·KPI 흐름·위쪽 탭·휴대폰 동일 동작 결정.
+- 2026-10-13 새 사이트는 `/team-task/v2/` 에 **병행 게시** — 예전 사이트를 살려 둔 채 검증하려고.
+- 2026-10-29 회의록 메일(0013) — MDD mail-relay 경유(MS365 앱 정보가 MDD에만 있어서). 받는 사람 = 활동 중 팀원 전원(등록자 제외, 대표님 포함).
+- 2026-11-02 조회 권한(0014): 대표님 = viewer, 성과 리포트의 "KPI별 연결 현황"은 숨김.
+- 2026-11-16 시트 동기화 끊음(0016) — 팀이 새 사이트에만 입력 중(시트발 업무 10/12 이후 0건)이고 동기화가 새 수정을 되돌려서.
+- 2026-11-16 업무 배정 메일(0017): 남이 나를 담당자로 넣거나 바꾸면, 몇 초 사이 여러 건은 한 통, 회의록 할 일과 중복 없음.
+- 2026-11-17 알림 3종(0018) 켬: 남이 내 업무 변경(3분 묶음), 평가 공개(등급 미기재), 평일 08:30 마감 요약. 같은 날 게시(main ff93ab0).
+- 2026-11-19~20 사내 호스팅: 전산팀이 **DB는 사내 PostgreSQL(B안)** 확정, 사내 사이트 승인, **외부 접속 불가**(VPN은 나중에), 모바일은 "어플리케이션 형태"(방식 미정).
+- 2026-11-20 확인 요청·멈춘 업무·잘린 글씨 팝업·사내판 앱 설치 숨김·엑셀 "막힌 점" 빈 칸 제거 구현(미배포). KPI 투입 지도는 안 함.
+- 2026-11-20 다른 조직 공유 = **조직마다 사이트·DB 따로**(평가 데이터 분리·우리 팀 데이터 보호), 업데이트는 우리가 일괄.
+- 2026-11-26 팀원들이 휴대폰·외부 사용 때문에 외부망 선호 → **외부망 입력 + 사내망 10분 자동 복사(보기 전용)**, 회사 승인(VPN 전까지 임시). 양방향은 충돌·입력 소실·메일 중복 위험으로 안 함.
+
+## 8. 진행 상황과 남은 일 (최신순)
+- **2026-11-26** 사내 자동 복사 운영 시작(0020 `dw_export` 운영 적용, team-task-dw 88c42c1). 표 전체 대조 일치(업무 433), 사내 수정 403 확인. 켜기 전 사내망에서만 입력된 건은 승인받고 외부망에 같은 id로 반영함.
+- **배포 대기 (팀장님 "배포해" 기다림):** 커밋 edcfcb1(확인 요청 등) + 7886cd1(사내 빌드 옵션). 배포 시 순서: 0019 운영 적용 → meeting-mail 재배포(verify_jwt 확인, 확인 요청 메일 2종) → publish-v2 → **task_requests 표를 dw_export·importer TABLES·사내 DB 구조에 추가**(안 하면 사내 사본에 안 따라옴) → 사내 화면 재빌드·배포.
+- v2 브랜치 커밋 7개(0d4f575 이후)가 GitHub에 아직 push 안 됨 — 로컬에만 있음(push는 배포와 무관, 필요 시 진행).
+- 팀장님 답 대기: 회의록 "할 일·정기 회의" 기능(사용 0건) 뺄지 여부 — 빼지 말고 답 기다림. 자료 관리(OneDrive/SharePoint 연동)는 다음 프로젝트 후보.
+- **사내 전환 (VPN 준비 후, 시점 미정):** 사내 DB `sync_key` 행 삭제 → 재시작(입력 가능 모드) → 마지막 복사·대조 → 운영 `drop function public.dw_export(text)` → 대기 메일 skipped 후 사내 `MAIL_ENABLED=true` → AI 키 환경변수. 메일 경로도 바꿔야 함(아래 9절).
+- **다른 조직 공유:** 우리 팀 사내 전환 → 1~2주 안정화 → 준비 → 시범 조직 1곳 → 회사 공유 게시판 공개. **준비는 전환 후 시작.** 준비 목록: ① 화면에 박힌 팀 전용 내용(상단 바로가기·회사·팀 이름: App/Admin/Login)을 관리 화면 설정으로 ② 새 조직 첫 관리자 등록 ③ 메일을 사내 서버에서 MS365 Graph로 직접 ④ 게시판용 안내서 ⑤ 여러 사이트 일괄 배포 도구(사이트 목록·토큰은 .env에만).
+- 휴대폰 앱: 사내 주소가 http라 앱 설치(PWA)는 사내판에서 숨김. 회사 구글 플레이 개발자 계정으로 비공개 안드로이드 앱 배포 가능성(11/23) — 전산팀 방식 결정 대기.
+
+## 9. 다른 시스템과의 관계 · 자세한 기록
+- **MDD:** 메일 중계(mail-relay)가 MDD Supabase에 있음 → MDD 설정을 바꾸면 업무관리 메일에도 영향. 사내 전환 때 team-task-dw 의 `RELAY_URL` 을 MDD 사내 mail-relay로(MDD 전환과 맞물림) 또는 사내 서버 직접 발송으로. 상단 바로가기에 MDD 링크.
+- **mdd-dw:** team-task-dw 를 넓혀 만든 MDD 사내 서버 — 한쪽에서 고친 공통 문제(예: 복사 시 jsonb 숫자 5.0→5)는 다른 쪽도 확인.
+- **엔지니어 업무 현황 (구상, 2026-11-17):** 업무관리의 업그레이드판 — 거래처별 엔지니어 지원 기록 → 비용 대비 기여 가치평가. team-task 코드를 복사한 **별도 저장소·DB**로(운영 업무관리는 안 건드림, 비용은 민감 정보라 권한 분리). 새 대화에서 시작 예정, 미착수.
+- **CRM:** 별도 시스템. 11/20 CRM·MDD 기능 검토 후 일부(확인 요청 등)를 업무관리에 도입.
+- 자세한 기록: 기억 메모 `C:\Users\user\.claude\projects\C--Users-user-Desktop-projects\memory\` 의 team-task-project.md · team-task-dw-mirror.md · team-task-multi-org.md · company-hosting-dw.md · engineer-support-project.md, 그리고 `git log`(커밋 메시지가 한국어로 상세), `README.md`, `..\team-task-dw\CLAUDE.md`.
