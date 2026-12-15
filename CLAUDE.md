@@ -1,7 +1,7 @@
 # 업무관리 (team-task) — 작업 안내 (새 대화가 먼저 읽는 문서)
 
 공통 원칙(호칭·한국어·질문 수·배포는 요청 시·비밀값·배포 확인 등)은 `..\CLAUDE.md` 에 있다. 여기는 **업무관리에만 해당하는 것**만 적는다.
-기준일: 2026-12-08 (마지막 코드 작업 2026-11-26).
+기준일: 2026-12-15 (마지막 배포 2026-12-15).
 
 ## 1. 한 줄 요약 · 목적 · 사용자
 - 팀장님 팀(영업추진팀)의 **팀 업무관리 사이트 현대화 + 구글시트 → Supabase 이관.** 2026-10-13 시작. MDD와 별개 프로젝트.
@@ -13,7 +13,7 @@
 ## 2. 폴더 구조
 - `src/` 화면 — `App.tsx`(위쪽 탭·상단 바로가기), `pages/`(Admin·Evaluation·KpiSuggest·Lists·Login·Meetings·MyKpi·Perf·Report), `components/`(GroupList·TaskModal·Requests·OverflowTip·InstallButton 등)
 - `src/lib/` — `logic.ts`(예전 사이트의 판단 규칙 그대로: 주차·3주 이상 진행 등, `logic.test.ts` 시험), `store.tsx`(데이터 상태), `backend.ts`(DB 호출), `demo.ts`(예시 화면 가상 데이터), `supabase.ts`(VITE_DW=1 이면 사내 서버 사용), `excel.ts`, `evidence.ts`
-- `supabase/migrations/` 0001~0020 DB 구조·권한 (0019 = 운영 **미적용**, 0020 = 운영 적용 11/26)
+- `supabase/migrations/` 0001~0021 DB 구조·권한 (전부 운영 적용 — 0019·0021 은 12/15). 0020·0021(`dw_export`)은 운영 전용이라 team-task-dw 로 가져가지 않음
 - `supabase/functions/` — `meeting-mail`(메일 전부), `register`(첫 비밀번호 만들기), `reset-login`, `ai-evidence`(팀장 전용, ANTHROPIC_API_KEY), `legacy-sync`(시트→DB, **11/16 중지**)
 - `scripts/publish-v2.ps1` 게시 스크립트 · `scripts/verify.sql` 시트 대조(이관 검증용)
 - `legacy/` 예전 사이트 원본(index.html·install.html) — 보관용
@@ -81,9 +81,12 @@
 - 2026-11-26 팀원들이 휴대폰·외부 사용 때문에 외부망 선호 → **외부망 입력 + 사내망 10분 자동 복사(보기 전용)**, 회사 승인(VPN 전까지 임시). 양방향은 충돌·입력 소실·메일 중복 위험으로 안 함.
 
 ## 8. 진행 상황과 남은 일 (최신순)
+- **2026-12-15 배포 완료** (팀장님 "배포해"): 확인 요청·멈춘 업무·잘린 글씨 팝업·엑셀 '막힌 점' 빈 칸 제거·사내판 앱 설치 숨김.
+  - 0019 운영 적용(전후 건수·업무 지문 동일, 업무 459) → meeting-mail v5 재배포(verify_jwt=true 확인) → 시험 발송 2통(업무 배정 시험·완료 보고 시험, 팀장님 주소만) 성공 → publish-v2(main b9266d5), 실제 사이트 번들에 새 문구 확인.
+  - 사내 사본: 0021(dw_export 에 task_requests 추가) 운영 적용 + team-task-dw importer TABLES·sync.js(dw_export 제외)·data-digest 수정 → 사내 재배포 RUNNING → 사내 DB 0019 적용, 표 22개 대조 전부 일치, 사내 저장 403(보기 전용) 확인.
+  - 미검증: '[확인 요청]' 메일 실제 모양(시험 발송 경로가 없어 실제 요청 때 처음 나감), 팀원 화면에서 [확인]·[완료 보고] 실제 사용.
 - **2026-11-26** 사내 자동 복사 운영 시작(0020 `dw_export` 운영 적용, team-task-dw 88c42c1). 표 전체 대조 일치(업무 433), 사내 수정 403 확인. 켜기 전 사내망에서만 입력된 건은 승인받고 외부망에 같은 id로 반영함.
-- **배포 대기 (팀장님 "배포해" 기다림):** 커밋 edcfcb1(확인 요청 등) + 7886cd1(사내 빌드 옵션). 배포 시 순서: 0019 운영 적용 → meeting-mail 재배포(verify_jwt 확인, 확인 요청 메일 2종) → publish-v2 → **task_requests 표를 dw_export·importer TABLES·사내 DB 구조에 추가**(안 하면 사내 사본에 안 따라옴) → 사내 화면 재빌드·배포.
-- v2 브랜치 커밋 7개(0d4f575 이후)가 GitHub에 아직 push 안 됨 — 로컬에만 있음(push는 배포와 무관, 필요 시 진행).
+- v2 브랜치 커밋들(0d4f575 이후)이 GitHub에 아직 push 안 됨 — 로컬에만 있음(push는 배포와 무관, 백업용으로 필요 시 진행).
 - 팀장님 답 대기: 회의록 "할 일·정기 회의" 기능(사용 0건) 뺄지 여부 — 빼지 말고 답 기다림. 자료 관리(OneDrive/SharePoint 연동)는 다음 프로젝트 후보.
 - **사내 전환 (VPN 준비 후, 시점 미정):** 사내 DB `sync_key` 행 삭제 → 재시작(입력 가능 모드) → 마지막 복사·대조 → 운영 `drop function public.dw_export(text)` → 대기 메일 skipped 후 사내 `MAIL_ENABLED=true` → AI 키 환경변수. 메일 경로도 바꿔야 함(아래 9절).
 - **다른 조직 공유:** 우리 팀 사내 전환 → 1~2주 안정화 → 준비 → 시범 조직 1곳 → 회사 공유 게시판 공개. **준비는 전환 후 시작.** 준비 목록: ① 화면에 박힌 팀 전용 내용(상단 바로가기·회사·팀 이름: App/Admin/Login)을 관리 화면 설정으로 ② 새 조직 첫 관리자 등록 ③ 메일을 사내 서버에서 MS365 Graph로 직접 ④ 게시판용 안내서 ⑤ 여러 사이트 일괄 배포 도구(사이트 목록·토큰은 .env에만).
