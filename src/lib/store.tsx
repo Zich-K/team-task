@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AppData, Profile, Task, TaskView, ReportSettings, Kpi, KpiReview, Meeting, MeetingItem, TaskRequest } from './types';
+import type { AppData, Profile, Task, TaskView, ReportSettings, Kpi, KpiReview, Meeting, MeetingItem, TaskRequest, QuickLink } from './types';
 import type { Backend, TaskInput } from './backend';
 import { toISODate, toViews } from './logic';
 
@@ -30,6 +30,7 @@ interface Ctx {
   ensureGroup: (title: string) => Promise<string>;
   deleteTask: (id: string) => Promise<void>;
   saveReportSettings: (s: ReportSettings) => Promise<void>;
+  saveQuickLinks: (links: QuickLink[]) => Promise<void>;
   saveKpi: (k: Kpi, owners: string[]) => Promise<void>;
   /** 승인된 KPI 만 (업무 연결·성과·평가에 사용) */
   approvedKpis: Kpi[];
@@ -134,6 +135,7 @@ export function AppProvider({ backend, initial, me, children, onToast }: {
     reportDone: (id, note) => run(() => backend.reportDone(id, note), '✓ 완료 보고했습니다'),
     deleteTask: id => run(() => backend.deleteTask(id), '✓ 삭제되었습니다'),
     saveReportSettings: s => run(() => backend.saveReportSettings(s), '✓ 저장되었습니다'),
+    saveQuickLinks: links => run(() => backend.saveQuickLinks(links), '✓ 바로가기를 저장했습니다'),
     saveKpi: (k, o) => run(() => backend.saveKpi(k, o), '✓ 저장되었습니다'),
     approvedKpis: data.kpis.filter(k => k.status === 'approved' && k.active),
     kpisOf: pid => new Set(data.kpiOwners.filter(o => o.profile_id === pid).map(o => o.kpi_id)

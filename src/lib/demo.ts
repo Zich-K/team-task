@@ -2,6 +2,7 @@
 import type { Backend, TaskInput } from './backend';
 import type { AppData, Task, TaskGroup, Kpi, Profile, Evaluation, EvaluationItem, Meeting, MeetingItem, TaskRequest } from './types';
 import { addDays, getMonday, normTitle, toISODate } from './logic';
+import { DEFAULT_QUICK_LINKS } from './quickLinks';
 
 let seq = 1;
 const uid = () => `demo-${seq++}`;
@@ -146,6 +147,7 @@ function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationIte
     profiles, groups: live, kpis, kpiOwners, tasks, events: [], requests,
     holidays: ['2026-10-03', '2026-10-09', '2026-12-25'],
     reportSettings: { last: {}, this: {} },
+    quickLinks: structuredClone(DEFAULT_QUICK_LINKS),
     reviews: [{ kpi_id: 'K5', profile_id: 'p2', year: 2026, period: 'Q3', self_grade: '우수',
       achievement: 'C부문 월별 트렌드 분석 자료를 매달 제때 공유했고, 9월에는 재고 회전 분석을 추가로 진행함.' }],
     meetings: [m1], meetingItems,
@@ -211,6 +213,7 @@ export const demoBackend: Backend = {
     db.tasks.forEach(t => { if (taskIds.includes(t.id) && !t.kpi_id) t.kpi_id = kpiId; });
   },
   async saveReportSettings(s) { db.reportSettings = structuredClone(s); },
+  async saveQuickLinks(links) { db.quickLinks = structuredClone(links); },
   async saveKpi(k, ownerIds) {
     const i = db.kpis.findIndex(x => x.id === k.id);
     if (i >= 0) db.kpis[i] = k; else db.kpis.push(k);

@@ -1,26 +1,98 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../lib/store';
-import { KPI_STATUS_LABEL, type Kpi, type TaskGroup } from '../lib/types';
+import { KPI_STATUS_LABEL, type Kpi, type QuickLink, type TaskGroup } from '../lib/types';
+import { DEFAULT_QUICK_LINKS, MAX_QUICK_LINKS, isValidUrl } from '../lib/quickLinks';
 import { normTitle, similarity } from '../lib/logic';
 import { Avatar, COLORS, Icon, Modal, Seg, TITLES, roleOfTitle, titleOf } from '../components/ui';
 import { exportExcel, importExcel } from '../lib/excel';
 import type { PageProps } from './Lists';
 import { KpiSuggest } from './KpiSuggest';
 
-type Tab = 'groups' | 'link' | 'kpis' | 'people' | 'data';
+type Tab = 'groups' | 'link' | 'kpis' | 'people' | 'data' | 'quick';
 
 export function Admin(_: PageProps) {
   const [tab, setTab] = useState<Tab>('link');
   return (
     <>
       <div className="section-head">
-        <Seg value={tab} onChange={setTab} options={[['link', 'KPI 연결 정리'], ['groups', '업무명 정리'], ['kpis', 'KPI 관리'], ['people', '팀원'], ['data', '엑셀']]} />
+        <Seg value={tab} onChange={setTab} options={[['link', 'KPI 연결 정리'], ['groups', '업무명 정리'], ['kpis', 'KPI 관리'], ['people', '팀원'], ['data', '엑셀'], ['quick', '바로가기']]} />
       </div>
       {tab === 'link' && <KpiSuggest />}
       {tab === 'groups' && <Groups />}
       {tab === 'kpis' && <Kpis />}
       {tab === 'people' && <People />}
       {tab === 'data' && <DataTools />}
+      {tab === 'quick' && <QuickLinks />}
+    </>
+  );
+}
+
+/** 상단 바로가기(다른 사내 사이트 링크) — 팀장이 이름·주소를 바꾸면 배포 없이 바로 모두의 화면에 반영된다 */
+function QuickLinks() {
+  const { data, isLead, saveQuickLinks } = useApp();
+  const [rows, setRows] = useState<QuickLink[]>(() => structuredClone(data.quickLinks));
+  const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(rows) !== JSON.stringify(data.quickLinks);
+  const errorOf = (l: QuickLink) => (!l.name.trim() ? '이름을 넣어 주세요' : !isValidUrl(l.url) ? '주소는 http:// 또는 https:// 로 시작해야 합니다' : '');
+  const hasError = rows.some(l => errorOf(l));
+  const set = (i: number, patch: Partial<QuickLink>) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const move = (i: number, d: -1 | 1) => setRows(rs => { const n = [...rs]; [n[i], n[i + d]] = [n[i + d], n[i]]; return n; });
+
+  async function save() {
+    setSaving(true);
+    try { await saveQuickLinks(rows.map(l => ({ name: l.name.trim(), short: l.short.trim(), url: l.url.trim() }))); }
+    catch { /* 실패 안내는 저장하는 쪽에서 띄운다 — 고치던 내용은 그대로 둔다 */ }
+    finally { setSaving(false); }
+  }
+
+  return (
+    <>
+      <div className="callout info" style={{ marginBottom: 14 }}>
+        화면 맨 위 오른쪽에 보이는 <b>다른 사이트 바로가기</b>입니다. 저장하면 배포 없이 바로 모든 팀원 화면에 반영됩니다 (열려 있는 화면은 새로고침 후).
+        휴대폰에서는 <b>휴대폰 이름</b>(짧은 이름)으로 보입니다. 사내 주소(apps.computer.co.kr)는 회사 밖에서는 열리지 않습니다.
+      </div>
+      <div className="card">
+        <div className="card-head"><span className="card-title">바로가기 ({rows.length}/{MAX_QUICK_LINKS})</span><span className="spacer" />
+          {isLead && <button className="btn btn-sm btn-ghost" onClick={() => { if (confirm('처음 설정(MDD · 재고리스크 · KPI WEB)으로 되돌릴까요? 저장을 눌러야 반영됩니다.')) setRows(structuredClone(DEFAULT_QUICK_LINKS)); }}>처음 설정으로</button>}</div>
+        <div className="card-pad">
+          {rows.map((l, i) => {
+            const err = errorOf(l);
+            return (
+              <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10, marginBottom: 8 }}>
+                {isLead ? (
+                  <>
+                    <div className="row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
+                      <label className="field" style={{ flex: '2 1 160px', margin: 0 }}><span className="small muted">이름 (PC)</span>
+                        <input className="input" value={l.name} maxLength={30} onChange={e => set(i, { name: e.target.value })} /></label>
+                      <label className="field" style={{ flex: '1 1 100px', margin: 0 }}><span className="small muted">휴대폰 이름</span>
+                        <input className="input" value={l.short} maxLength={12} placeholder={l.name} onChange={e => set(i, { short: e.target.value })} /></label>
+                      <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                        <button className="btn btn-sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label="앞으로">↑</button>
+                        <button className="btn btn-sm" disabled={i === rows.length - 1} onClick={() => move(i, 1)} aria-label="뒤로">↓</button>
+                        <button className="btn btn-sm btn-danger" onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}>삭제</button>
+                      </span>
+                    </div>
+                    <label className="field" style={{ margin: '8px 0 0' }}><span className="small muted">주소</span>
+                      <input className="input" value={l.url} placeholder="http://..." onChange={e => set(i, { url: e.target.value })} /></label>
+                    {err && <div className="small" style={{ color: 'var(--danger, #c0392b)', marginTop: 4 }}>{err}</div>}
+                  </>
+                ) : (
+                  <div className="row"><b>{l.name}</b><span className="small muted" style={{ wordBreak: 'break-all' }}>{l.url}</span></div>
+                )}
+              </div>
+            );
+          })}
+          {!rows.length && <div className="empty">바로가기가 없습니다</div>}
+          {isLead ? (
+            <div className="row" style={{ marginTop: 10 }}>
+              <button className="btn btn-sm" disabled={rows.length >= MAX_QUICK_LINKS} onClick={() => setRows(rs => [...rs, { name: '', short: '', url: '' }])}>+ 바로가기 추가</button>
+              <span className="spacer" />
+              {dirty && <button className="btn btn-sm btn-ghost" onClick={() => setRows(structuredClone(data.quickLinks))}>취소</button>}
+              <button className="btn btn-primary btn-sm" disabled={!dirty || hasError || saving} onClick={save}>{saving ? '저장 중…' : '저장'}</button>
+            </div>
+          ) : <div className="small muted">바로가기는 팀장만 바꿀 수 있습니다</div>}
+        </div>
+      </div>
     </>
   );
 }

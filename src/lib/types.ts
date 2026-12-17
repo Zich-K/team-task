@@ -181,4 +181,9 @@ export interface AppData {
   meetings: Meeting[];
   meetingItems: MeetingItem[];
   requests: TaskRequest[];
+  /** 상단 바로가기 (관리 > 바로가기에서 팀장이 바꿈. 저장한 적 없으면 기본값) */
+  quickLinks: QuickLink[];
 }
+
+/** 상단 바로가기 하나: PC 에는 name, 휴대폰에는 short 를 보인다 */
+export interface QuickLink { name: string; short: string; url: string }

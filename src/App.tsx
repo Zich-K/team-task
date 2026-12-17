@@ -178,16 +178,12 @@ function Shell({ me }: { me: Profile }) {
             <div className="hide-sm"><div className="brand-name">팀 업무 관리</div>
               <div className="brand-sub">진행 중 {open.length}건{IS_DEMO ? ' · 예시 데이터' : ''}</div></div>
           </div>
-          {/* 함께 쓰는 다른 사내 사이트 */}
-          <a className="ext-link" href="https://mega-deal-desk.mega-deal-desk.workers.dev/dashboard" target="_blank" rel="noopener noreferrer" title="Mega Deal Desk (새 창)">
-            <span className="hide-sm">Mega Deal Desk</span><span className="mobile-only-inline">MDD</span> ↗
-          </a>
-          <a className="ext-link" href="https://dwcts-inventory-risk.netlify.app/" target="_blank" rel="noopener noreferrer" title="재고리스크 위원회 (새 창)">
-            <span className="hide-sm">재고리스크 위원회</span><span className="mobile-only-inline">재고리스크</span> ↗
-          </a>
-          <a className="ext-link" href="http://apps.computer.co.kr/kpi-web/" target="_blank" rel="noopener noreferrer" title="KPI WEB (새 창)">
-            <span className="hide-sm">KPI WEB</span><span className="mobile-only-inline">KPI</span> ↗
-          </a>
+          {/* 함께 쓰는 다른 사내 사이트 — 관리 > 바로가기에서 팀장이 바꾼다 */}
+          {data.quickLinks.map((l, i) => (
+            <a key={i} className="ext-link" href={l.url} target="_blank" rel="noopener noreferrer" title={`${l.name} (새 창)`}>
+              <span className="hide-sm">{l.name}</span><span className="mobile-only-inline">{l.short || l.name}</span> ↗
+            </a>
+          ))}
           {current.week && (
             <div className="week-nav">
               <button onClick={() => setMonday(addDays(monday, -7))} aria-label="이전 주">{Icon.left}</button>

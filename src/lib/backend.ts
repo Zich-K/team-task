@@ -1,8 +1,9 @@
 import { supabase } from './supabase';
 import type {
   AppData, Task, TaskGroup, Kpi, ReportSettings, Profile, Evaluation, EvaluationItem, EvalPeriod, KpiOwner, KpiReview,
-  Meeting, MeetingItem, TaskRequest,
+  Meeting, MeetingItem, TaskRequest, QuickLink,
 } from './types';
+import { readQuickLinks } from './quickLinks';
 
 const MEETING_FIELDS = ['title', 'series', 'meeting_at', 'attendee_ids', 'external_attendees', 'group_id', 'agenda', 'decisions', 'notes', 'status'] as const;
 const pickMeeting = (m: Partial<Meeting>) => Object.fromEntries(MEETING_FIELDS.filter(f => f in m).map(f => [f, (m as any)[f]]));
@@ -25,6 +26,8 @@ export interface Backend {
   /** 여러 업무에 KPI 연결 (제안 적용) */
   linkTasks(taskIds: string[], kpiId: string): Promise<void>;
   saveReportSettings(s: ReportSettings): Promise<void>;
+  /** 상단 바로가기 저장 (관리 > 바로가기) */
+  saveQuickLinks(links: QuickLink[]): Promise<void>;
   saveKpi(k: Kpi, ownerIds: string[]): Promise<void>;
   /** 내 KPI 작성·제출 (id 가 없으면 새로 만든다). 담당자는 만든 사람 */
   saveMyKpi(k: Partial<Kpi> & { title: string }, meId: string, asLead: boolean): Promise<void>;
@@ -89,18 +92,19 @@ export const supabaseBackend: Backend = {
       // 등록 시각이 같은 업무끼리도 순서가 흔들리지 않게 id 로 한 번 더 정렬 (1,000건 넘어 나눠 읽을 때 빠지거나 겹치지 않도록)
       all<Task>('tasks', q => q.is('deleted_at', null).order('created_at').order('id'), TASK_COLUMNS),
       all<{ day: string }>('holidays'),
-      all<{ key: string; value: any }>('app_settings', q => q.eq('key', 'report_settings')),
+      all<{ key: string; value: any }>('app_settings', q => q.in('key', ['report_settings', 'quick_links'])),
       all<KpiReview>('kpi_reviews'),
       all<Meeting>('meetings', q => q.is('deleted_at', null).order('meeting_at', { ascending: false })),
       all<MeetingItem>('meeting_items', q => q.order('sort_order')),
       // 확인 요청 표가 아직 없는 DB(변경 적용 전)에서도 나머지 화면은 그대로 뜨게
       all<TaskRequest>('task_requests', q => q.order('requested_at')).catch(() => [] as TaskRequest[]),
     ]);
-    const rs = settings[0]?.value || {};
+    const rs = settings.find(s => s.key === 'report_settings')?.value || {};
     return {
       profiles, groups, kpis, kpiOwners, tasks, events: [], reviews, meetings, meetingItems, requests,
       holidays: holidays.map(h => h.day),
       reportSettings: { last: rs.last || {}, this: rs.this || {} },
+      quickLinks: readQuickLinks(settings.find(s => s.key === 'quick_links')?.value),
     };
   },
   async saveTask(input) {
@@ -138,6 +142,9 @@ export const supabaseBackend: Backend = {
   },
   async saveReportSettings(s) {
     must(await supabase.from('app_settings').upsert({ key: 'report_settings', value: s, updated_at: new Date().toISOString() }));
+  },
+  async saveQuickLinks(links) {
+    must(await supabase.from('app_settings').upsert({ key: 'quick_links', value: links, updated_at: new Date().toISOString() }));
   },
   async saveKpi(k, ownerIds) {
     // 있는 KPI 는 고치고(팀원도 가능), 없으면 새로 만든다(팀장)
