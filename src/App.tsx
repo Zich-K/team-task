@@ -185,7 +185,7 @@ function Shell({ me }: { me: Profile }) {
           <a className="ext-link" href="https://dwcts-inventory-risk.netlify.app/" target="_blank" rel="noopener noreferrer" title="재고리스크 위원회 (새 창)">
             <span className="hide-sm">재고리스크 위원회</span><span className="mobile-only-inline">재고리스크</span> ↗
           </a>
-          <a className="ext-link" href="https://kpiweb-v3.vercel.app/" target="_blank" rel="noopener noreferrer" title="KPI WEB (새 창)">
+          <a className="ext-link" href="http://apps.computer.co.kr/kpi-web/" target="_blank" rel="noopener noreferrer" title="KPI WEB (새 창)">
             <span className="hide-sm">KPI WEB</span><span className="mobile-only-inline">KPI</span> ↗
           </a>
           {current.week && (
