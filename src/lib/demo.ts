@@ -1,6 +1,6 @@
 // 가상 데이터 (?demo). 실제 팀원·업무와 무관한 예시. 저장은 브라우저 메모리에서만.
 import type { Backend, TaskInput } from './backend';
-import type { AppData, Task, TaskGroup, Kpi, Profile, Evaluation, EvaluationItem, Meeting, MeetingItem, TaskRequest } from './types';
+import type { AppData, Task, TaskGroup, Kpi, Profile, Evaluation, EvaluationItem, Meeting, MeetingItem, TaskRequest, ExecItem, ExecComment } from './types';
 import { addDays, getMonday, normTitle, toISODate } from './logic';
 import { DEFAULT_QUICK_LINKS } from './quickLinks';
 
@@ -16,7 +16,7 @@ const KPI_BASE: Kpi = {
   status: 'approved', measure: '', target: '', weight: null, created_by: null, lead_comment: '', submitted_at: null, approved_at: null,
 };
 
-function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationItem[] } {
+function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationItem[]; execItems: ExecItem[]; execComments: ExecComment[] } {
   const profiles: Profile[] = [
     { id: 'p1', name: '박지훈', email: 'lead@example.com', role: 'lead', color: 'purple', sort_order: 0, active: true, auth_user_id: 'demo' },
     { id: 'p2', name: '이수진', email: null, role: 'member', color: 'blue', sort_order: 1, active: true, auth_user_id: null },
@@ -45,6 +45,8 @@ function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationIte
   const kpiOwners = kpis.flatMap(k => profiles
     .filter(p => p.role !== 'viewer' && (k.owner_text.includes('공통') || k.owner_text.includes(p.name)))
     .map(p => ({ kpi_id: k.id, profile_id: p.id })));
+  // 실장 (관리 권한, 담당 KPI·업무 없음) — 대표와 둘이 '실장·대표 공유' 메뉴를 쓴다
+  profiles.push({ id: 'p5', name: '한서윤', email: 'director@example.com', role: 'lead', title: '실장', color: 'orange', sort_order: 4, active: true, auth_user_id: 'demo-director' });
 
   const groupTitles = [
     '월간 손익마감', '월간 성과분석회의', '데이터 분석 [부문별 트렌드]', '분석 자동화 도구 [매출속보]',
@@ -152,7 +154,31 @@ function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationIte
       achievement: 'C부문 월별 트렌드 분석 자료를 매달 제때 공유했고, 9월에는 재고 회전 분석을 추가로 진행함.' }],
     meetings: [m1], meetingItems,
     evaluations: [], items: [],
+    ...makeExec(today),
   };
+}
+
+// 실장·대표 공유 공간 예시 (가상): 명단은 실장(p5)·대표(p4) 두 분
+const EXEC_MEMBERS = ['p5', 'p4'];
+function makeExec(today: Date): { execItems: ExecItem[]; execComments: ExecComment[] } {
+  const at = (d: number, h = 9) => new Date(addDays(today, d).getTime() + h * 3600e3).toISOString();
+  const base = { body: '', url: '', assignee_id: null, due_date: null, done_at: null, deleted_at: null };
+  const execItems: ExecItem[] = [
+    { ...base, id: 'x1', kind: 'todo', title: '2027년 조직 개편안 검토 의견 정리', body: '부문별 인원 재배치 초안에 대한 의견을 한 장으로 정리',
+      assignee_id: 'p5', due_date: toISODate(addDays(today, 5)), created_by: 'p4', created_at: at(-2), updated_at: at(-2) },
+    { ...base, id: 'x2', kind: 'memo', title: '1월 경영회의 안건', body: '1. 2027년 KPI 확정\n2. 신규 시스템(DX) 추진 일정\n3. 신입사원 배치 계획',
+      created_by: 'p5', created_at: at(-1, 14), updated_at: at(-1, 14) },
+    { ...base, id: 'x3', kind: 'link', title: '2027 사업계획 초안 (공유 폴더)', url: 'https://example.com/plan-2027', body: '12월 말 버전',
+      created_by: 'p5', created_at: at(-4), updated_at: at(-4) },
+    { ...base, id: 'x4', kind: 'todo', title: '연말 포상 대상자 최종 확인', assignee_id: 'p4', due_date: toISODate(addDays(today, -3)),
+      done_at: at(-3, 17), created_by: 'p5', created_at: at(-8), updated_at: at(-3, 17) },
+  ];
+  const execComments: ExecComment[] = [
+    { id: 'xc1', item_id: 'x1', author_id: 'p5', body: '금요일까지 초안 올리겠습니다.', created_at: at(-2, 11) },
+    { id: 'xc2', item_id: 'x1', author_id: 'p4', body: '영업 부문 인원은 현행 유지 기준으로 봐 주세요.', created_at: at(-1, 10) },
+    { id: 'xc3', item_id: 'x2', author_id: 'p4', body: '3번은 2월로 미뤄도 됩니다.', created_at: at(0, 8) },
+  ];
+  return { execItems, execComments };
 }
 
 const db = makeData();
@@ -160,7 +186,7 @@ const now = () => new Date().toISOString();
 
 export const demoBackend: Backend = {
   async loadAll() {
-    const { evaluations: _e, items: _i, ...rest } = db;
+    const { evaluations: _e, items: _i, execItems: _x, execComments: _c, ...rest } = db;
     return structuredClone(rest);
   },
   async saveTask(input: TaskInput) {
@@ -289,8 +315,25 @@ export const demoBackend: Backend = {
     await demoBackend.saveTask({ id: taskId, group_id: db.tasks.find(t => t.id === taskId)!.group_id, status: '완료' });
     if (!q.done_at) q.done_at = now();
   },
+  async execAccess() { return EXEC_MEMBERS.includes(DEMO_PROFILE_ID); },
+  async execList() {
+    if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return { items: [], comments: [] };
+    return structuredClone({ items: db.execItems.filter(x => !x.deleted_at), comments: db.execComments });
+  },
+  async saveExecItem(item) {
+    const { id, ...row } = item;
+    const clean = { ...row, title: row.title.trim(), url: row.url.trim() };
+    if (id) { Object.assign(db.execItems.find(x => x.id === id)!, clean, { updated_at: now() }); return; }
+    db.execItems.unshift({ ...clean, id: uid(), done_at: null, created_by: DEMO_PROFILE_ID, created_at: now(), updated_at: now(), deleted_at: null });
+  },
+  async setExecDone(id, done) { Object.assign(db.execItems.find(x => x.id === id)!, { done_at: done ? now() : null, updated_at: now() }); },
+  async deleteExecItem(id) { db.execItems.find(x => x.id === id)!.deleted_at = now(); },
+  async addExecComment(itemId, body) {
+    db.execComments.push({ id: uid(), item_id: itemId, author_id: DEMO_PROFILE_ID, body: body.trim(), created_at: now() });
+  },
+  async deleteExecComment(id) { db.execComments = db.execComments.filter(c => c.id !== id); },
 };
 
-// ?demo&viewer 로 열면 조회 권한(대표) 화면, ?demo&member 로 열면 팀원(이수진) 화면
+// ?demo&viewer 로 열면 조회 권한(대표) 화면, ?demo&member 로 열면 팀원(이수진) 화면, ?demo&director 로 열면 실장 화면
 const DEMO_Q = new URLSearchParams(location.search);
-export const DEMO_PROFILE_ID = DEMO_Q.has('viewer') ? 'p4' : DEMO_Q.has('member') ? 'p2' : 'p1';
+export const DEMO_PROFILE_ID = DEMO_Q.has('viewer') ? 'p4' : DEMO_Q.has('member') ? 'p2' : DEMO_Q.has('director') ? 'p5' : 'p1';

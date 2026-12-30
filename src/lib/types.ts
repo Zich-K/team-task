@@ -162,6 +162,32 @@ export interface TaskRequest {
   done_note: string;
 }
 
+/** 실장·대표 공유 공간 (명단에 있는 두 분만 보임). todo 할 일 / memo 안건·메모 / link 자료 */
+export type ExecKind = 'todo' | 'memo' | 'link';
+export const EXEC_KIND_LABEL: Record<ExecKind, string> = { todo: '할 일', memo: '안건·메모', link: '자료' };
+export interface ExecItem {
+  id: string;
+  kind: ExecKind;
+  title: string;
+  body: string;
+  url: string;
+  assignee_id: string | null;
+  due_date: string | null;
+  done_at: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+export interface ExecComment {
+  id: string;
+  item_id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+}
+export type ExecItemInput = Pick<ExecItem, 'kind' | 'title' | 'body' | 'url' | 'assignee_id' | 'due_date'> & { id?: string };
+
 /** 화면에서 쓰는 업무: 묶음 이름·담당자 이름을 붙인 형태 */
 export interface TaskView extends Task {
   mainTitle: string;

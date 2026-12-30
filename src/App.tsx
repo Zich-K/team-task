@@ -17,6 +17,8 @@ import { Login } from './pages/Login';
  * 그래서 설치 버튼·안내를 숨긴다 (2026-11 사용자 결정). 외부 접속이 승인되고 https 가 되면 다시 켠다.
  */
 const SHOW_INSTALL = import.meta.env.VITE_DW !== '1';
+/** 실장·대표 공유는 외부망 사이트에서만 (사내 사본에는 그 내용을 복사하지 않는다 — 2026-12-30) */
+const SHOW_EXEC = import.meta.env.VITE_DW !== '1';
 
 /**
  * 처음 보이는 화면(대시보드·팀원별 업무·팀 합본)만 함께 받고, 나머지 메뉴는 누를 때 받는다 (2026-11 점검).
@@ -52,9 +54,10 @@ const Evaluation = page(() => import('./pages/Evaluation'), 'Evaluation');
 const MyKpi = page(() => import('./pages/MyKpi'), 'MyKpi');
 const Meetings = page(() => import('./pages/Meetings'), 'Meetings');
 const Admin = page(() => import('./pages/Admin'), 'Admin');
+const ExecRoom = page(() => import('./pages/ExecRoom'), 'ExecRoom');
 
 // 위클리 브리핑은 2026-10 사용자 결정으로 제거 (우선순위·칸별 메모 사용 0건, 대시보드가 같은 역할). 화면은 git 기록에 남아 있음
-type PageId = 'dashboard' | 'members' | 'team' | 'meetings' | 'perf' | 'report' | 'mykpi' | 'eval' | 'admin';
+type PageId = 'dashboard' | 'members' | 'team' | 'meetings' | 'perf' | 'report' | 'mykpi' | 'eval' | 'exec' | 'admin';
 // viewer: 조회 권한(대표님)에게도 보이는 메뉴 (2026-11 사용자 결정: 대시보드·팀원별 업무·팀 합본·회의록·성과 리포트)
 const PAGES: { id: PageId; label: string; icon: ReactNode; week?: boolean; lead?: boolean; viewer?: boolean; group: string; C: ComponentType<PageProps> }[] = [
   { id: 'dashboard', label: '대시보드', icon: Icon.dash, viewer: true, group: '업무', C: Dashboard },
@@ -65,6 +68,8 @@ const PAGES: { id: PageId; label: string; icon: ReactNode; week?: boolean; lead?
   { id: 'perf', label: '성과 리포트', icon: Icon.chart, viewer: true, group: '보고', C: Perf },
   { id: 'mykpi', label: '내 KPI', icon: Icon.target, group: '평가', C: MyKpi },
   { id: 'eval', label: 'KPI 평가', icon: Icon.star, group: '평가', C: Evaluation },
+  // 실장·대표 두 분(DB 명단)에게만 보인다 — 아래 Shell 에서 명단 확인 후 넣는다
+  { id: 'exec', label: '실장·대표 공유', icon: Icon.brief, viewer: true, group: '공유', C: ExecRoom },
   { id: 'admin', label: '관리', icon: Icon.gear, group: '설정', C: Admin },
 ];
 
@@ -140,10 +145,20 @@ function NoAccess() {
 }
 
 function Shell({ me }: { me: Profile }) {
-  const { isLead, canWrite, views, data } = useApp();
+  const { isLead, canWrite, views, data, backend } = useApp();
   const pendingKpi = data.kpis.filter(k => k.status === 'submitted').length;
-  const pages = canWrite ? PAGES : PAGES.filter(p => p.viewer);
-  const [page, setPageRaw] = useState<PageId>(() => (pages.find(p => p.id === location.hash.slice(1))?.id) || 'dashboard');
+  // 실장·대표 공유: DB 명단에 있는 분만 메뉴가 생긴다 (확인 전·실패 시에는 숨김)
+  const [execOk, setExecOk] = useState(false);
+  const [startHash] = useState(() => location.hash.slice(1));
+  useEffect(() => {
+    if (!SHOW_EXEC) return;
+    backend.execAccess().then(ok => {
+      setExecOk(ok);
+      if (ok && startHash === 'exec') setPageRaw('exec'); // 공유 화면 주소로 들어왔으면 그대로 연다
+    }).catch(() => {});
+  }, [backend, startHash]);
+  const pages = (canWrite ? PAGES : PAGES.filter(p => p.viewer)).filter(p => p.id !== 'exec' || execOk);
+  const [page, setPageRaw] = useState<PageId>(() => (pages.find(p => p.id === startHash)?.id) || 'dashboard');
   const setPage = (id: PageId) => { if (pages.some(p => p.id === id)) setPageRaw(id); };
   const [monday, setMonday] = useState(() => getMonday(new Date()));
   const [search, setSearch] = useState('');
@@ -158,7 +173,7 @@ function Shell({ me }: { me: Profile }) {
   const isThisWeek = monday.getTime() === thisMonday.getTime();
   const open = views.filter(t => t.status !== '완료');
   const label = (p: typeof PAGES[number]) => (p.id === 'eval' && !isLead ? '내 평가' : p.id === 'mykpi' && isLead ? 'KPI 작성·승인' : p.label);
-  const showSearch = !['eval', 'admin', 'report', 'mykpi'].includes(page);
+  const showSearch = !['eval', 'admin', 'report', 'mykpi', 'exec'].includes(page);
 
   // 검색창은 치는 대로 바로 보이고, 목록 거르기는 한 박자 늦게 따라간다 (글자마다 목록 전체를 다시 그리며 버벅이지 않게)
   const deferredSearch = useDeferredValue(search);

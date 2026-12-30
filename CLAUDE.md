@@ -13,7 +13,7 @@
 ## 2. 폴더 구조
 - `src/` 화면 — `App.tsx`(위쪽 탭·상단 바로가기), `pages/`(Admin·Evaluation·KpiSuggest·Lists·Login·Meetings·MyKpi·Perf·Report), `components/`(GroupList·TaskModal·Requests·OverflowTip·InstallButton 등)
 - `src/lib/` — `logic.ts`(예전 사이트의 판단 규칙 그대로: 주차·3주 이상 진행 등, `logic.test.ts` 시험), `store.tsx`(데이터 상태), `backend.ts`(DB 호출), `demo.ts`(예시 화면 가상 데이터), `supabase.ts`(VITE_DW=1 이면 사내 서버 사용), `excel.ts`, `evidence.ts`
-- `supabase/migrations/` 0001~0021 DB 구조·권한 (전부 운영 적용 — 0019·0021 은 12/15). 0020·0021(`dw_export`)은 운영 전용이라 team-task-dw 로 가져가지 않음
+- `supabase/migrations/` 0001~0022 DB 구조·권한 (0021 까지 운영 적용 — 0019·0021 은 12/15. **0022 실장·대표 공유는 미적용**). 0020·0021(`dw_export`)·0022(`exec_room`)는 운영 전용이라 team-task-dw 로 가져가지 않음(sync.js `OPS_ONLY`)
 - `supabase/functions/` — `meeting-mail`(메일 전부), `register`(첫 비밀번호 만들기), `reset-login`, `ai-evidence`(팀장 전용, ANTHROPIC_API_KEY), `legacy-sync`(시트→DB, **11/16 중지**)
 - `scripts/publish-v2.ps1` 게시 스크립트 · `scripts/verify.sql` 시트 대조(이관 검증용)
 - `legacy/` 예전 사이트 원본(index.html·install.html) — 보관용
@@ -83,6 +83,11 @@
 - 2026-11-26 팀원들이 휴대폰·외부 사용 때문에 외부망 선호 → **외부망 입력 + 사내망 10분 자동 복사(보기 전용)**, 회사 승인(VPN 전까지 임시). 양방향은 충돌·입력 소실·메일 중복 위험으로 안 함.
 
 ## 8. 진행 상황과 남은 일 (최신순)
+- **2026-12-30 실장·대표 공유 메뉴 구현(미배포)** — 실장님 요청: 대표님과 두 분만 보는 공간. 할 일·안건·메모·자료(링크) + 의견. 팀장님도 안 보기로 함("나도 안 볼 거야").
+  - 0022: 새 표 `exec_room_members`(명단, 적용 시 활동 중 실장·대표로 채움, 화면에서 못 바꿈) · `exec_items` · `exec_comments`, 함수 `is_exec_room()`. 직책·권한이 아니라 명단으로 판단.
+  - 화면 `src/pages/ExecRoom.tsx`, 명단에 있는 분만 탭이 생김. 사내 빌드(VITE_DW)에서는 숨김, dw_export·sync.js 에서도 제외(명단 표가 profiles 를 가리켜 사내 10분 복사의 truncate 가 막히기 때문).
+  - 예시 화면: `?demo&director`(실장) · `?demo&viewer`(대표). 권한 시험은 PGlite 임시 DB 로 26개 통과(운영 무관).
+  - 배포 시: 0022 운영 적용 → 명단 2명 확인 → publish-v2. 사내는 sync.js 수정분 커밋만(화면 변화 없음, 재배포 선택).
 - **2026-12-17 배포 완료** (팀장님 "배포해"): KPI WEB 주소 사내 주소로 변경 + 관리 > 바로가기(팀장이 상단 바로가기 이름·주소 편집). DB 구조 변경 없음.
   - publish-v2(main 7229515) → 실제 사이트 번들에 새 주소·바로가기 문구 확인, 예전 주소 없음.
   - 사내 사본: team-task-dw sync.js 재빌드 → 사내 배포 RUNNING → 사내 번들 확인, health 복사 정상, 저장 403(보기 전용) 유지.

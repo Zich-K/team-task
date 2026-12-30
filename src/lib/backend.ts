@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 import type {
   AppData, Task, TaskGroup, Kpi, ReportSettings, Profile, Evaluation, EvaluationItem, EvalPeriod, KpiOwner, KpiReview,
-  Meeting, MeetingItem, TaskRequest, QuickLink,
+  Meeting, MeetingItem, TaskRequest, QuickLink, ExecItem, ExecComment, ExecItemInput,
 } from './types';
 import { readQuickLinks } from './quickLinks';
 
@@ -54,6 +54,14 @@ export interface Backend {
   /** 확인 요청 (담당자): [확인] · [완료 보고] (업무는 '완료'가 됨) */
   ackRequest(taskId: string): Promise<void>;
   reportDone(taskId: string, note: string): Promise<void>;
+  /** 실장·대표 공유 공간: 내가 명단에 있는지 (없으면 메뉴를 보이지 않는다) */
+  execAccess(): Promise<boolean>;
+  execList(): Promise<{ items: ExecItem[]; comments: ExecComment[] }>;
+  saveExecItem(item: ExecItemInput): Promise<void>;
+  setExecDone(id: string, done: boolean): Promise<void>;
+  deleteExecItem(id: string): Promise<void>;
+  addExecComment(itemId: string, body: string): Promise<void>;
+  deleteExecComment(id: string): Promise<void>;
 }
 
 async function all<T>(table: string, filter?: (q: any) => any, columns = '*'): Promise<T[]> {
@@ -244,5 +252,35 @@ export const supabaseBackend: Backend = {
   },
   async reportDone(taskId, note) {
     must(await supabase.rpc('task_request_done', { p_task: taskId, p_note: note }));
+  },
+  async execAccess() {
+    // 공유 공간 표가 아직 없는 DB(변경 적용 전)에서는 메뉴를 숨긴 채 나머지는 그대로
+    const { data, error } = await supabase.rpc('is_exec_room');
+    return !error && data === true;
+  },
+  async execList() {
+    const [items, comments] = await Promise.all([
+      all<ExecItem>('exec_items', q => q.is('deleted_at', null).order('created_at', { ascending: false }).order('id')),
+      all<ExecComment>('exec_comments', q => q.order('created_at').order('id')),
+    ]);
+    return { items, comments };
+  },
+  async saveExecItem(item) {
+    const { id, ...row } = item;
+    const clean = { ...row, title: row.title.trim(), url: row.url.trim() };
+    if (id) must(await supabase.from('exec_items').update(clean).eq('id', id));
+    else must(await supabase.from('exec_items').insert(clean));
+  },
+  async setExecDone(id, done) {
+    must(await supabase.from('exec_items').update({ done_at: done ? new Date().toISOString() : null }).eq('id', id));
+  },
+  async deleteExecItem(id) {
+    must(await supabase.from('exec_items').update({ deleted_at: new Date().toISOString() }).eq('id', id));
+  },
+  async addExecComment(itemId, body) {
+    must(await supabase.from('exec_comments').insert({ item_id: itemId, body: body.trim() }));
+  },
+  async deleteExecComment(id) {
+    must(await supabase.from('exec_comments').delete().eq('id', id));
   },
 };
