@@ -1,6 +1,6 @@
 // 가상 데이터 (?demo). 실제 팀원·업무와 무관한 예시. 저장은 브라우저 메모리에서만.
 import type { Backend, TaskInput } from './backend';
-import type { AppData, Task, TaskGroup, Kpi, Profile, Evaluation, EvaluationItem, Meeting, MeetingItem, TaskRequest, ExecItem, ExecComment } from './types';
+import type { AppData, Task, TaskGroup, Kpi, Profile, Evaluation, EvaluationItem, Meeting, MeetingItem, TaskRequest, ExecItem, ExecComment, ExecFile } from './types';
 import { addDays, getMonday, normTitle, toISODate } from './logic';
 import { DEFAULT_QUICK_LINKS } from './quickLinks';
 
@@ -16,7 +16,7 @@ const KPI_BASE: Kpi = {
   status: 'approved', measure: '', target: '', weight: null, created_by: null, lead_comment: '', submitted_at: null, approved_at: null,
 };
 
-function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationItem[]; execItems: ExecItem[]; execComments: ExecComment[] } {
+function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationItem[]; execItems: ExecItem[]; execComments: ExecComment[]; execFiles: ExecFile[] } {
   const profiles: Profile[] = [
     { id: 'p1', name: '박지훈', email: 'lead@example.com', role: 'lead', color: 'purple', sort_order: 0, active: true, auth_user_id: 'demo' },
     { id: 'p2', name: '이수진', email: null, role: 'member', color: 'blue', sort_order: 1, active: true, auth_user_id: null },
@@ -154,16 +154,34 @@ function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationIte
       achievement: 'C부문 월별 트렌드 분석 자료를 매달 제때 공유했고, 9월에는 재고 회전 분석을 추가로 진행함.' }],
     meetings: [m1], meetingItems,
     evaluations: [], items: [],
-    ...makeExec(today),
+    ...makeExec(today, tasks),
   };
 }
 
-// 실장·대표 공유 공간 예시 (가상): 명단은 실장(p5)·대표(p4) 두 분
+// 실장·대표 공유 공간 예시 (가상): 명단은 실장(p5, 팀 업무 고르기 가능)·대표(p4) 두 분
 const EXEC_MEMBERS = ['p5', 'p4'];
-function makeExec(today: Date): { execItems: ExecItem[]; execComments: ExecComment[] } {
+const EXEC_PICKER = 'p5';
+/** 예시 첨부 파일 내용 (브라우저 메모리에만) */
+const execBlobs = new Map<string, Blob>();
+function makeExec(today: Date, tasks: Task[]): { execItems: ExecItem[]; execComments: ExecComment[]; execFiles: ExecFile[] } {
   const at = (d: number, h = 9) => new Date(addDays(today, d).getTime() + h * 3600e3).toISOString();
-  const base = { body: '', url: '', assignee_id: null, due_date: null, done_at: null, deleted_at: null };
+  const base = { task_id: null, body: '', url: '', assignee_id: null, due_date: null, done_at: null, deleted_at: null };
+  // 실장님이 골라 공유한 팀 업무 2건
+  const open = tasks.filter(t => t.status !== '완료');
+  const t1 = open.find(t => t.title === '장기재고 처리 방안 수립') || open[0];
+  const t2 = open.find(t => t !== t1 && t.status === '진행 중') || open[1];
+  const shared = [t1, t2].filter(Boolean).map((t, n) => ({
+    ...base, id: `xt${n + 1}`, kind: 'task' as const, task_id: t.id, title: t.title,
+    created_by: 'p5', created_at: at(-1 - n, 16), updated_at: at(-1 - n, 16),
+  }));
+  const execFiles: ExecFile[] = [];
+  if (shared[0]) {
+    const blob = new Blob(['예시 첨부 파일입니다 (가상 데이터).'], { type: 'text/plain' });
+    execBlobs.set('xt1/sample.txt', blob);
+    execFiles.push({ id: 'xf1', item_id: 'xt1', path: 'xt1/sample.txt', name: '장기재고 현황_12월.xlsx', size: 184_320, mime: 'text/plain', uploaded_by: 'p5', created_at: at(-1, 16) });
+  }
   const execItems: ExecItem[] = [
+    ...shared,
     { ...base, id: 'x1', kind: 'todo', title: '2027년 조직 개편안 검토 의견 정리', body: '부문별 인원 재배치 초안에 대한 의견을 한 장으로 정리',
       assignee_id: 'p5', due_date: toISODate(addDays(today, 5)), created_by: 'p4', created_at: at(-2), updated_at: at(-2) },
     { ...base, id: 'x2', kind: 'memo', title: '1월 경영회의 안건', body: '1. 2027년 KPI 확정\n2. 신규 시스템(DX) 추진 일정\n3. 신입사원 배치 계획',
@@ -178,7 +196,11 @@ function makeExec(today: Date): { execItems: ExecItem[]; execComments: ExecComme
     { id: 'xc2', item_id: 'x1', author_id: 'p4', body: '영업 부문 인원은 현행 유지 기준으로 봐 주세요.', created_at: at(-1, 10) },
     { id: 'xc3', item_id: 'x2', author_id: 'p4', body: '3번은 2월로 미뤄도 됩니다.', created_at: at(0, 8) },
   ];
-  return { execItems, execComments };
+  if (shared[0]) execComments.push(
+    { id: 'xc4', item_id: 'xt1', author_id: 'p5', body: '처리 방안 초안과 현황 자료 첨부합니다.', created_at: at(-1, 16) },
+    { id: 'xc5', item_id: 'xt1', author_id: 'p4', body: '1월 위원회 전에 한 번 같이 보시죠.', created_at: at(0, 9) },
+  );
+  return { execItems, execComments, execFiles };
 }
 
 const db = makeData();
@@ -186,7 +208,7 @@ const now = () => new Date().toISOString();
 
 export const demoBackend: Backend = {
   async loadAll() {
-    const { evaluations: _e, items: _i, execItems: _x, execComments: _c, ...rest } = db;
+    const { evaluations: _e, items: _i, execItems: _x, execComments: _c, execFiles: _f, ...rest } = db;
     return structuredClone(rest);
   },
   async saveTask(input: TaskInput) {
@@ -315,17 +337,33 @@ export const demoBackend: Backend = {
     await demoBackend.saveTask({ id: taskId, group_id: db.tasks.find(t => t.id === taskId)!.group_id, status: '완료' });
     if (!q.done_at) q.done_at = now();
   },
-  async execAccess() { return EXEC_MEMBERS.includes(DEMO_PROFILE_ID); },
+  async execAccess() { return EXEC_MEMBERS.includes(DEMO_PROFILE_ID) ? (DEMO_PROFILE_ID === EXEC_PICKER ? 'pick' : 'member') : null; },
   async execList() {
-    if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return { items: [], comments: [] };
-    return structuredClone({ items: db.execItems.filter(x => !x.deleted_at), comments: db.execComments });
+    if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return { items: [], comments: [], files: [] };
+    return structuredClone({ items: db.execItems.filter(x => !x.deleted_at), comments: db.execComments, files: db.execFiles });
   },
   async saveExecItem(item) {
     const { id, ...row } = item;
     const clean = { ...row, title: row.title.trim(), url: row.url.trim() };
     if (id) { Object.assign(db.execItems.find(x => x.id === id)!, clean, { updated_at: now() }); return; }
-    db.execItems.unshift({ ...clean, id: uid(), done_at: null, created_by: DEMO_PROFILE_ID, created_at: now(), updated_at: now(), deleted_at: null });
+    db.execItems.unshift({ ...clean, id: uid(), task_id: null, done_at: null, created_by: DEMO_PROFILE_ID, created_at: now(), updated_at: now(), deleted_at: null });
   },
+  async exposeTasks(tasks) {
+    if (DEMO_PROFILE_ID !== EXEC_PICKER) throw new Error('팀 업무 공유는 실장님만 할 수 있습니다');
+    for (const t of tasks) {
+      if (db.execItems.some(x => x.task_id === t.id && !x.deleted_at)) continue;
+      db.execItems.unshift({ id: uid(), kind: 'task', task_id: t.id, title: t.title, body: '', url: '', assignee_id: null, due_date: null,
+        done_at: null, created_by: DEMO_PROFILE_ID, created_at: now(), updated_at: now(), deleted_at: null });
+    }
+  },
+  async uploadExecFile(itemId, file) {
+    if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name}: 20MB 를 넘는 파일은 올릴 수 없습니다`);
+    const path = `${itemId}/${uid()}`;
+    execBlobs.set(path, file);
+    db.execFiles.push({ id: uid(), item_id: itemId, path, name: file.name, size: file.size, mime: file.type, uploaded_by: DEMO_PROFILE_ID, created_at: now() });
+  },
+  async execFileUrl(f) { return URL.createObjectURL(execBlobs.get(f.path) || new Blob([''])); },
+  async deleteExecFile(f) { execBlobs.delete(f.path); db.execFiles = db.execFiles.filter(x => x.id !== f.id); },
   async setExecDone(id, done) { Object.assign(db.execItems.find(x => x.id === id)!, { done_at: done ? now() : null, updated_at: now() }); },
   async deleteExecItem(id) { db.execItems.find(x => x.id === id)!.deleted_at = now(); },
   async addExecComment(itemId, body) {

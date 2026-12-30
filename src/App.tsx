@@ -152,9 +152,9 @@ function Shell({ me }: { me: Profile }) {
   const [startHash] = useState(() => location.hash.slice(1));
   useEffect(() => {
     if (!SHOW_EXEC) return;
-    backend.execAccess().then(ok => {
-      setExecOk(ok);
-      if (ok && startHash === 'exec') setPageRaw('exec'); // 공유 화면 주소로 들어왔으면 그대로 연다
+    backend.execAccess().then(role => {
+      setExecOk(!!role);
+      if (role && startHash === 'exec') setPageRaw('exec'); // 공유 화면 주소로 들어왔으면 그대로 연다
     }).catch(() => {});
   }, [backend, startHash]);
   const pages = (canWrite ? PAGES : PAGES.filter(p => p.viewer)).filter(p => p.id !== 'exec' || execOk);

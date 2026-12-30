@@ -1,8 +1,12 @@
 import { supabase } from './supabase';
 import type {
   AppData, Task, TaskGroup, Kpi, ReportSettings, Profile, Evaluation, EvaluationItem, EvalPeriod, KpiOwner, KpiReview,
-  Meeting, MeetingItem, TaskRequest, QuickLink, ExecItem, ExecComment, ExecItemInput,
+  Meeting, MeetingItem, TaskRequest, QuickLink, ExecItem, ExecComment, ExecItemInput, ExecFile, ExecRole,
 } from './types';
+
+/** 공유 공간 첨부 파일 한 개 최대 크기 (보관함 설정과 같게) */
+export const EXEC_FILE_MAX = 20 * 1024 * 1024;
+const EXEC_BUCKET = 'exec-files';
 import { readQuickLinks } from './quickLinks';
 
 const MEETING_FIELDS = ['title', 'series', 'meeting_at', 'attendee_ids', 'external_attendees', 'group_id', 'agenda', 'decisions', 'notes', 'status'] as const;
@@ -54,14 +58,21 @@ export interface Backend {
   /** 확인 요청 (담당자): [확인] · [완료 보고] (업무는 '완료'가 됨) */
   ackRequest(taskId: string): Promise<void>;
   reportDone(taskId: string, note: string): Promise<void>;
-  /** 실장·대표 공유 공간: 내가 명단에 있는지 (없으면 메뉴를 보이지 않는다) */
-  execAccess(): Promise<boolean>;
-  execList(): Promise<{ items: ExecItem[]; comments: ExecComment[] }>;
+  /** 실장·대표 공유 공간: 내 역할 (null 이면 명단에 없음 → 메뉴를 보이지 않는다) */
+  execAccess(): Promise<ExecRole>;
+  execList(): Promise<{ items: ExecItem[]; comments: ExecComment[]; files: ExecFile[] }>;
   saveExecItem(item: ExecItemInput): Promise<void>;
+  /** 팀 업무를 골라 공유 (실장님만) */
+  exposeTasks(tasks: { id: string; title: string }[]): Promise<void>;
   setExecDone(id: string, done: boolean): Promise<void>;
+  /** 지우기 / 팀 업무는 공유 해제 (원래 업무는 그대로) */
   deleteExecItem(id: string): Promise<void>;
   addExecComment(itemId: string, body: string): Promise<void>;
   deleteExecComment(id: string): Promise<void>;
+  uploadExecFile(itemId: string, file: File): Promise<void>;
+  /** 받기용 임시 주소 (1분) */
+  execFileUrl(f: ExecFile): Promise<string>;
+  deleteExecFile(f: ExecFile): Promise<void>;
 }
 
 async function all<T>(table: string, filter?: (q: any) => any, columns = '*'): Promise<T[]> {
@@ -255,21 +266,49 @@ export const supabaseBackend: Backend = {
   },
   async execAccess() {
     // 공유 공간 표가 아직 없는 DB(변경 적용 전)에서는 메뉴를 숨긴 채 나머지는 그대로
-    const { data, error } = await supabase.rpc('is_exec_room');
-    return !error && data === true;
+    const { data, error } = await supabase.rpc('exec_room_role');
+    return !error && (data === 'pick' || data === 'member') ? data : null;
   },
   async execList() {
-    const [items, comments] = await Promise.all([
+    const [items, comments, files] = await Promise.all([
       all<ExecItem>('exec_items', q => q.is('deleted_at', null).order('created_at', { ascending: false }).order('id')),
       all<ExecComment>('exec_comments', q => q.order('created_at').order('id')),
+      all<ExecFile>('exec_files', q => q.order('created_at').order('id')),
     ]);
-    return { items, comments };
+    return { items, comments, files };
   },
   async saveExecItem(item) {
     const { id, ...row } = item;
     const clean = { ...row, title: row.title.trim(), url: row.url.trim() };
     if (id) must(await supabase.from('exec_items').update(clean).eq('id', id));
     else must(await supabase.from('exec_items').insert(clean));
+  },
+  async exposeTasks(tasks) {
+    if (tasks.length) must(await supabase.from('exec_items').insert(tasks.map(t => ({ kind: 'task', task_id: t.id, title: t.title.trim() || '(이름 없는 업무)' }))));
+  },
+  async uploadExecFile(itemId, file) {
+    if (file.size > EXEC_FILE_MAX) throw new Error(`${file.name}: 20MB 를 넘는 파일은 올릴 수 없습니다`);
+    // 보관함 안 이름은 영문·숫자만 (한글 파일명은 표에 따로 둔다)
+    const ext = (file.name.match(/\.([A-Za-z0-9]{1,10})$/)?.[1] || '').toLowerCase();
+    const path = `${itemId}/${crypto.randomUUID()}${ext ? '.' + ext : ''}`;
+    const up = await supabase.storage.from(EXEC_BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream' });
+    if (up.error) throw up.error;
+    const r = await supabase.from('exec_files').insert({ item_id: itemId, path, name: file.name, size: file.size, mime: file.type || '' });
+    if (r.error) {
+      await supabase.storage.from(EXEC_BUCKET).remove([path]); // 기록이 안 남았으면 파일도 치운다
+      throw r.error;
+    }
+  },
+  async execFileUrl(f) {
+    const { data, error } = await supabase.storage.from(EXEC_BUCKET).createSignedUrl(f.path, 60, { download: f.name });
+    if (error || !data) throw error || new Error('주소를 만들지 못했습니다');
+    return data.signedUrl;
+  },
+  async deleteExecFile(f) {
+    // 보관함 → 기록 순서 (보관함 지우기 권한이 기록의 '올린 사람'을 본다)
+    const rm = await supabase.storage.from(EXEC_BUCKET).remove([f.path]);
+    if (rm.error) throw rm.error;
+    must(await supabase.from('exec_files').delete().eq('id', f.id));
   },
   async setExecDone(id, done) {
     must(await supabase.from('exec_items').update({ done_at: done ? new Date().toISOString() : null }).eq('id', id));

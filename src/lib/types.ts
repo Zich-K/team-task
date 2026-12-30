@@ -162,12 +162,26 @@ export interface TaskRequest {
   done_note: string;
 }
 
-/** 실장·대표 공유 공간 (명단에 있는 두 분만 보임). todo 할 일 / memo 안건·메모 / link 자료 */
-export type ExecKind = 'todo' | 'memo' | 'link';
-export const EXEC_KIND_LABEL: Record<ExecKind, string> = { todo: '할 일', memo: '안건·메모', link: '자료' };
+/** 실장·대표 공유 공간 (명단에 있는 두 분만 보임). task 공유한 팀 업무 / todo 할 일 / memo 안건·메모 / link 자료 */
+export type ExecKind = 'task' | 'todo' | 'memo' | 'link';
+export const EXEC_KIND_LABEL: Record<ExecKind, string> = { task: '팀 업무', todo: '할 일', memo: '안건·메모', link: '자료' };
+/** 공유 공간에서 내 역할: pick = 팀 업무를 골라 공유·해제할 수 있음(실장님) */
+export type ExecRole = 'pick' | 'member' | null;
+export interface ExecFile {
+  id: string;
+  item_id: string;
+  path: string;
+  name: string;
+  size: number;
+  mime: string;
+  uploaded_by: string;
+  created_at: string;
+}
 export interface ExecItem {
   id: string;
   kind: ExecKind;
+  /** kind = task 일 때 공유한 팀 업무 */
+  task_id: string | null;
   title: string;
   body: string;
   url: string;
@@ -186,7 +200,8 @@ export interface ExecComment {
   body: string;
   created_at: string;
 }
-export type ExecItemInput = Pick<ExecItem, 'kind' | 'title' | 'body' | 'url' | 'assignee_id' | 'due_date'> & { id?: string };
+/** 할 일·안건·자료 쓰기 (팀 업무는 exposeTasks 로 가져온다) */
+export type ExecItemInput = Pick<ExecItem, 'title' | 'body' | 'url' | 'assignee_id' | 'due_date'> & { id?: string; kind: Exclude<ExecKind, 'task'> };
 
 /** 화면에서 쓰는 업무: 묶음 이름·담당자 이름을 붙인 형태 */
 export interface TaskView extends Task {
