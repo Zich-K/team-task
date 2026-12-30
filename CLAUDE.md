@@ -1,7 +1,7 @@
 # 업무관리 (team-task) — 작업 안내 (새 대화가 먼저 읽는 문서)
 
 공통 원칙(호칭·한국어·질문 수·배포는 요청 시·비밀값·배포 확인 등)은 `..\CLAUDE.md` 에 있다. 여기는 **업무관리에만 해당하는 것**만 적는다.
-기준일: 2026-12-17 (마지막 배포 2026-12-17).
+기준일: 2026-12-30 (마지막 배포 2026-12-30).
 
 ## 1. 한 줄 요약 · 목적 · 사용자
 - 팀장님 팀(영업추진팀)의 **팀 업무관리 사이트 현대화 + 구글시트 → Supabase 이관.** 2026-10-13 시작. MDD와 별개 프로젝트.
@@ -11,9 +11,9 @@
 - 예전 사이트·구글시트는 **지우지 않고 그대로 둔다** (전환은 별도 확인).
 
 ## 2. 폴더 구조
-- `src/` 화면 — `App.tsx`(위쪽 탭·상단 바로가기), `pages/`(Admin·Evaluation·KpiSuggest·Lists·Login·Meetings·MyKpi·Perf·Report), `components/`(GroupList·TaskModal·Requests·OverflowTip·InstallButton 등)
+- `src/` 화면 — `App.tsx`(위쪽 탭·상단 바로가기), `pages/`(Admin·Evaluation·ExecRoom(실장·대표 공유)·KpiSuggest·Lists·Login·Meetings·MyKpi·Perf·Report), `components/`(GroupList·TaskModal·Requests·OverflowTip·InstallButton 등)
 - `src/lib/` — `logic.ts`(예전 사이트의 판단 규칙 그대로: 주차·3주 이상 진행 등, `logic.test.ts` 시험), `store.tsx`(데이터 상태), `backend.ts`(DB 호출), `demo.ts`(예시 화면 가상 데이터), `supabase.ts`(VITE_DW=1 이면 사내 서버 사용), `excel.ts`, `evidence.ts`
-- `supabase/migrations/` 0001~0022 DB 구조·권한 (0021 까지 운영 적용 — 0019·0021 은 12/15. **0022 실장·대표 공유는 미적용**). 0020·0021(`dw_export`)·0022(`exec_room`)는 운영 전용이라 team-task-dw 로 가져가지 않음(sync.js `OPS_ONLY`)
+- `supabase/migrations/` 0001~0022 DB 구조·권한 (전부 운영 적용 — 0019·0021 은 12/15, 0022 실장·대표 공유는 12/30). 0020·0021(`dw_export`)·0022(`exec_room`)는 운영 전용이라 team-task-dw 로 가져가지 않음(sync.js `OPS_ONLY`)
 - `supabase/functions/` — `meeting-mail`(메일 전부), `register`(첫 비밀번호 만들기), `reset-login`, `ai-evidence`(팀장 전용, ANTHROPIC_API_KEY), `legacy-sync`(시트→DB, **11/16 중지**)
 - `scripts/publish-v2.ps1` 게시 스크립트 · `scripts/verify.sql` 시트 대조(이관 검증용)
 - `legacy/` 예전 사이트 원본(index.html·install.html) — 보관용
@@ -50,7 +50,7 @@
 
 ## 5. 화면·용어 스타일
 - 메뉴는 **위쪽 탭**(왼쪽 사이드바 아님 — 예전 사이트처럼). 휴대폰도 PC와 똑같이 모든 기능 동작.
-- 탭: 대시보드 · 팀원별 업무 · 팀 합본 · 회의록 | 주간 리포트 · 성과 리포트 | 내 KPI(팀장은 "KPI 작성·승인") · KPI 평가(팀원은 "내 평가") | 관리. 대표는 대시보드·팀원별 업무·팀 합본·회의록·성과 리포트만.
+- 탭: 대시보드 · 팀원별 업무 · 팀 합본 · 회의록 | 주간 리포트 · 성과 리포트 | 내 KPI(팀장은 "KPI 작성·승인") · KPI 평가(팀원은 "내 평가") | 관리. 대표는 대시보드·팀원별 업무·팀 합본·회의록·성과 리포트만. **실장·대표 공유** 탭은 DB 명단(실장·대표)에게만 보임(12/30).
 - 상단 바로가기(기본 3개: Mega Deal Desk · 재고리스크 위원회 · KPI WEB). 휴대폰에서도 한 줄 유지(최대 5개, 휴대폰은 짧은 이름).
   - 12/17부터 **관리 > 바로가기에서 팀장이 이름·주소를 직접 바꿈**(배포 불필요). 저장값 = `app_settings` 의 `quick_links` 한 줄(DB 구조 변경 없음, 사내 사본에도 그대로 복사). 저장한 적 없으면 `src/lib/quickLinks.ts` 기본값.
   - KPI WEB 기본 주소 http://apps.computer.co.kr/kpi-web/ (12/17 변경, 예전 https://kpiweb-v3.vercel.app/) — 사내망 주소라 회사 밖에선 안 열림.
@@ -83,12 +83,14 @@
 - 2026-11-26 팀원들이 휴대폰·외부 사용 때문에 외부망 선호 → **외부망 입력 + 사내망 10분 자동 복사(보기 전용)**, 회사 승인(VPN 전까지 임시). 양방향은 충돌·입력 소실·메일 중복 위험으로 안 함.
 
 ## 8. 진행 상황과 남은 일 (최신순)
-- **2026-12-30 실장·대표 공유 메뉴 구현(미배포)** — 실장님 요청: 대표님과 두 분만 보는 공간. 팀장님도 안 보기로 함("나도 안 볼 거야").
-  - 핵심: **실장님이 팀 업무 목록에서 골라 공유**(고르기·해제는 실장님만) → 공유한 업무에 두 분만 보는 **파일 첨부·댓글**. 업무 자체는 원래 자리 그대로(tasks 안 바꿈). 그 밖에 할 일·안건·메모·자료(링크)도 두 분 모두 씀.
-  - 0022: 새 표 `exec_room_members`(명단 + `can_pick`, 적용 시 활동 중 실장(can_pick)·대표로 채움, 화면에서 못 바꿈) · `exec_items`(kind task/todo/memo/link, task_id) · `exec_comments` · `exec_files`, 함수 `is_exec_room()`·`exec_can_pick()`·`exec_room_role()`, 비공개 보관함 storage `exec-files`(한 파일 20MB). 직책·권한이 아니라 명단으로 판단. 무료 요금제 보관함 전체 1GB.
-  - 화면 `src/pages/ExecRoom.tsx`, 명단에 있는 분만 탭이 생김. 사내 빌드(VITE_DW)에서는 숨김, dw_export·sync.js 에서도 제외(명단 표가 profiles 를 가리켜 사내 10분 복사의 truncate 가 막히기 때문).
-  - 예시 화면: `?demo&director`(실장) · `?demo&viewer`(대표). 권한 시험은 PGlite 임시 DB 로 55개 통과(운영 무관, storage 는 흉내 표).
-  - 배포 시: 0022 운영 적용 → 명단 2명·can_pick(실장만)·보관함 생성 확인 → publish-v2 → 실제 파일 올리기·받기는 운영에서 처음 확인(미검증: 실제 storage 권한). 사내는 sync.js 수정분 커밋만(화면 변화 없음, 재배포 선택).
+- **2026-12-30 배포 완료 — 실장·대표 공유 메뉴** (팀장님 "모든 데이터를 검토하고 배포해"). 실장님 요청: 대표님과 두 분만 보는 공간. 팀장님도 안 보기로 함("나도 안 볼 거야").
+  - 기능: **실장님이 팀 업무 목록에서 골라 공유**(고르기·해제는 실장님만) → 공유한 업무에 **파일 첨부·댓글**. 업무 자체는 원래 자리 그대로(tasks 안 바꿈). 할 일·안건·메모·자료(링크)도 있음.
+  - 권한(팀장님 결정): **실장님 = 쓰기 전부 / 대표님 = 조회 + 댓글만**(파일은 받기만). 대표님의 다른 메뉴 조회는 그대로 둠(“신규 메뉴만 조회”를 새 메뉴 안에서 조회만으로 해석 — 다른 메뉴를 숨기라는 뜻이면 따로 확인).
+  - 0022(운영 적용 20261230091020 exec_room): 새 표 `exec_room_members`(명단 + `can_write`, 실장 true·대표 false, 화면에서 못 바꿈) · `exec_items`(kind task/todo/memo/link, task_id) · `exec_comments` · `exec_files`, 함수 `is_exec_room()`·`exec_can_write()`·`exec_room_role()`(write/read/null), 비공개 보관함 storage `exec-files`(한 파일 20MB, 무료 요금제 전체 1GB). 직책·권한이 아니라 명단으로 판단. 메일 없음.
+  - 적용 전후: 기존 표 19개 건수·tasks/profiles/task_groups 지문 동일(업무 474). 실제 계정으로 권한 확인(트랜잭션 되돌림, 운영에 남은 것 0건): 실장 쓰기·파일 OK, 대표 조회·댓글만, 팀장·팀원 0건·쓰기 막힘.
+  - publish-v2(main e991478) → 실제 번들에 메뉴·가져오기·파일 첨부·댓글 문구 확인. 사내 빌드(VITE_DW)에서는 숨김, dw_export·sync.js(`OPS_ONLY`)에서도 제외(명단 표가 profiles 를 가리켜 사내 10분 복사의 truncate 가 막히기 때문). 사내는 재배포 안 함(화면 변화 없음).
+  - 예시 화면: `?demo&director`(실장) · `?demo&viewer`(대표). 권한 시험 PGlite 60개(scratchpad, 운영 무관).
+  - 미검증: 실장님 계정으로 실제 파일 올리기·받기(storage API 경유) — 처음 쓰실 때 확인. 명단에 사람을 바꾸려면 DB 에서 exec_room_members 직접.
 - **2026-12-17 배포 완료** (팀장님 "배포해"): KPI WEB 주소 사내 주소로 변경 + 관리 > 바로가기(팀장이 상단 바로가기 이름·주소 편집). DB 구조 변경 없음.
   - publish-v2(main 7229515) → 실제 사이트 번들에 새 주소·바로가기 문구 확인, 예전 주소 없음.
   - 사내 사본: team-task-dw sync.js 재빌드 → 사내 배포 RUNNING → 사내 번들 확인, health 복사 정상, 저장 403(보기 전용) 유지.
