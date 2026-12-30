@@ -267,7 +267,7 @@ export const supabaseBackend: Backend = {
   async execAccess() {
     // 공유 공간 표가 아직 없는 DB(변경 적용 전)에서는 메뉴를 숨긴 채 나머지는 그대로
     const { data, error } = await supabase.rpc('exec_room_role');
-    return !error && (data === 'pick' || data === 'member') ? data : null;
+    return !error && (data === 'write' || data === 'read') ? data : null;
   },
   async execList() {
     const [items, comments, files] = await Promise.all([

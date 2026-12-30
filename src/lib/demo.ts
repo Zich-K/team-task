@@ -160,7 +160,9 @@ function makeData(): AppData & { evaluations: Evaluation[]; items: EvaluationIte
 
 // 실장·대표 공유 공간 예시 (가상): 명단은 실장(p5, 팀 업무 고르기 가능)·대표(p4) 두 분
 const EXEC_MEMBERS = ['p5', 'p4'];
-const EXEC_PICKER = 'p5';
+const EXEC_WRITER = 'p5';
+/** 실제 DB 와 같게: 쓰기는 실장님만 (대표님은 조회 + 댓글) */
+const writerOnly = () => { if (DEMO_PROFILE_ID !== EXEC_WRITER) throw new Error('대표님은 조회와 댓글만 할 수 있습니다'); };
 /** 예시 첨부 파일 내용 (브라우저 메모리에만) */
 const execBlobs = new Map<string, Blob>();
 function makeExec(today: Date, tasks: Task[]): { execItems: ExecItem[]; execComments: ExecComment[]; execFiles: ExecFile[] } {
@@ -183,7 +185,7 @@ function makeExec(today: Date, tasks: Task[]): { execItems: ExecItem[]; execComm
   const execItems: ExecItem[] = [
     ...shared,
     { ...base, id: 'x1', kind: 'todo', title: '2027년 조직 개편안 검토 의견 정리', body: '부문별 인원 재배치 초안에 대한 의견을 한 장으로 정리',
-      assignee_id: 'p5', due_date: toISODate(addDays(today, 5)), created_by: 'p4', created_at: at(-2), updated_at: at(-2) },
+      assignee_id: 'p5', due_date: toISODate(addDays(today, 5)), created_by: 'p5', created_at: at(-2), updated_at: at(-2) },
     { ...base, id: 'x2', kind: 'memo', title: '1월 경영회의 안건', body: '1. 2027년 KPI 확정\n2. 신규 시스템(DX) 추진 일정\n3. 신입사원 배치 계획',
       created_by: 'p5', created_at: at(-1, 14), updated_at: at(-1, 14) },
     { ...base, id: 'x3', kind: 'link', title: '2027 사업계획 초안 (공유 폴더)', url: 'https://example.com/plan-2027', body: '12월 말 버전',
@@ -337,19 +339,20 @@ export const demoBackend: Backend = {
     await demoBackend.saveTask({ id: taskId, group_id: db.tasks.find(t => t.id === taskId)!.group_id, status: '완료' });
     if (!q.done_at) q.done_at = now();
   },
-  async execAccess() { return EXEC_MEMBERS.includes(DEMO_PROFILE_ID) ? (DEMO_PROFILE_ID === EXEC_PICKER ? 'pick' : 'member') : null; },
+  async execAccess() { return EXEC_MEMBERS.includes(DEMO_PROFILE_ID) ? (DEMO_PROFILE_ID === EXEC_WRITER ? 'write' : 'read') : null; },
   async execList() {
     if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return { items: [], comments: [], files: [] };
     return structuredClone({ items: db.execItems.filter(x => !x.deleted_at), comments: db.execComments, files: db.execFiles });
   },
   async saveExecItem(item) {
+    writerOnly();
     const { id, ...row } = item;
     const clean = { ...row, title: row.title.trim(), url: row.url.trim() };
     if (id) { Object.assign(db.execItems.find(x => x.id === id)!, clean, { updated_at: now() }); return; }
     db.execItems.unshift({ ...clean, id: uid(), task_id: null, done_at: null, created_by: DEMO_PROFILE_ID, created_at: now(), updated_at: now(), deleted_at: null });
   },
   async exposeTasks(tasks) {
-    if (DEMO_PROFILE_ID !== EXEC_PICKER) throw new Error('팀 업무 공유는 실장님만 할 수 있습니다');
+    writerOnly();
     for (const t of tasks) {
       if (db.execItems.some(x => x.task_id === t.id && !x.deleted_at)) continue;
       db.execItems.unshift({ id: uid(), kind: 'task', task_id: t.id, title: t.title, body: '', url: '', assignee_id: null, due_date: null,
@@ -357,6 +360,7 @@ export const demoBackend: Backend = {
     }
   },
   async uploadExecFile(itemId, file) {
+    writerOnly();
     if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name}: 20MB 를 넘는 파일은 올릴 수 없습니다`);
     const path = `${itemId}/${uid()}`;
     execBlobs.set(path, file);
@@ -364,8 +368,8 @@ export const demoBackend: Backend = {
   },
   async execFileUrl(f) { return URL.createObjectURL(execBlobs.get(f.path) || new Blob([''])); },
   async deleteExecFile(f) { execBlobs.delete(f.path); db.execFiles = db.execFiles.filter(x => x.id !== f.id); },
-  async setExecDone(id, done) { Object.assign(db.execItems.find(x => x.id === id)!, { done_at: done ? now() : null, updated_at: now() }); },
-  async deleteExecItem(id) { db.execItems.find(x => x.id === id)!.deleted_at = now(); },
+  async setExecDone(id, done) { writerOnly(); Object.assign(db.execItems.find(x => x.id === id)!, { done_at: done ? now() : null, updated_at: now() }); },
+  async deleteExecItem(id) { writerOnly(); db.execItems.find(x => x.id === id)!.deleted_at = now(); },
   async addExecComment(itemId, body) {
     db.execComments.push({ id: uid(), item_id: itemId, author_id: DEMO_PROFILE_ID, body: body.trim(), created_at: now() });
   },

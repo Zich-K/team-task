@@ -165,8 +165,8 @@ export interface TaskRequest {
 /** 실장·대표 공유 공간 (명단에 있는 두 분만 보임). task 공유한 팀 업무 / todo 할 일 / memo 안건·메모 / link 자료 */
 export type ExecKind = 'task' | 'todo' | 'memo' | 'link';
 export const EXEC_KIND_LABEL: Record<ExecKind, string> = { task: '팀 업무', todo: '할 일', memo: '안건·메모', link: '자료' };
-/** 공유 공간에서 내 역할: pick = 팀 업무를 골라 공유·해제할 수 있음(실장님) */
-export type ExecRole = 'pick' | 'member' | null;
+/** 공유 공간에서 내 역할: write = 쓰기 전부(실장님: 업무 고르기·해제, 글·파일 올리기) / read = 조회 + 댓글(대표님) */
+export type ExecRole = 'write' | 'read' | null;
 export interface ExecFile {
   id: string;
   item_id: string;

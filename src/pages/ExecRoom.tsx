@@ -10,9 +10,10 @@ import type { PageProps } from './Lists';
 /**
  * 실장·대표 공유 (2026-12-30 사용자 요청).
  * 실장님과 대표님 두 분만 보는 공간.
- *  - 팀 업무: 실장님이 팀원들의 업무 중 골라 가져온다(고르기·해제는 실장님만). 가져온 업무에 두 분만 보는 파일·댓글을 붙인다.
+ *  - 팀 업무: 실장님이 팀원들의 업무 중 골라 가져온다. 가져온 업무에 두 분만 보는 파일·댓글을 붙인다.
  *    업무 내용 자체는 원래 자리(팀원별 업무 등)에서 그대로 관리된다.
- *  - 할 일 · 안건·메모 · 자료(링크): 두 분 모두 올리고 의견을 주고받는다. 파일도 붙일 수 있다.
+ *  - 할 일 · 안건·메모 · 자료(링크)도 올리고 파일을 붙인다.
+ *  - 권한(2026-12-30 팀장님 결정): 실장님 = 쓰기 전부 / 대표님 = 조회 + 댓글 (파일은 받기만)
  * 누가 보는지는 DB 의 명단(exec_room_members)이 정한다. 팀원·팀장 화면에는 메뉴 자체가 없고, DB 에서도 읽을 수 없다.
  * 사내 사본(보기 전용)에는 복사하지 않는다.
  */
@@ -59,7 +60,7 @@ export function ExecRoom({ onEdit }: PageProps) {
     return true;
   };
 
-  const canPick = role === 'pick';
+  const canWrite = role === 'write';
   const taskById = useMemo(() => new Map(views.map(t => [t.id, t])), [views]);
   // 담당자로 고를 수 있는 분: 실장·대표 (명단은 DB 에만 있어 화면에서는 직책으로 고른다. 나는 항상 포함)
   const pair = useMemo(() => allProfiles.filter(p => p.active && (p.title === '실장' || p.title === '대표' || p.id === me?.id)), [allProfiles, me]);
@@ -85,13 +86,13 @@ export function ExecRoom({ onEdit }: PageProps) {
       <div className="section-head">
         <div>
           <div className="card-title">실장·대표 공유</div>
-          <div className="card-sub">두 분만 보는 공간입니다 · 팀원·팀장 화면에는 보이지 않습니다</div>
+          <div className="card-sub">두 분만 보는 공간입니다 · 팀원·팀장 화면에는 보이지 않습니다{!canWrite && ' · 대표님은 조회와 댓글을 하실 수 있습니다'}</div>
         </div>
         <span className="spacer" />
-        {canPick && <button className="btn btn-sm" onClick={() => setPicking(true)}>{Icon.team}팀 업무 가져오기</button>}
-        <button className="btn btn-primary btn-sm" onClick={() => setEditing({ kind: filter === 'all' || filter === 'task' ? 'todo' : filter, title: '', body: '', url: '', assignee_id: null, due_date: null })}>
+        {canWrite && <button className="btn btn-sm" onClick={() => setPicking(true)}>{Icon.team}팀 업무 가져오기</button>}
+        {canWrite && <button className="btn btn-primary btn-sm" onClick={() => setEditing({ kind: filter === 'all' || filter === 'task' ? 'todo' : filter, title: '', body: '', url: '', assignee_id: null, due_date: null })}>
           {Icon.plus}새로 쓰기
-        </button>
+        </button>}
       </div>
       <div className="row" style={{ marginBottom: 12 }}>
         <Seg value={filter} onChange={setFilter} options={[
@@ -104,8 +105,8 @@ export function ExecRoom({ onEdit }: PageProps) {
       {shown.length === 0 && (
         <div className="card"><div className="empty">
           {filter === 'task'
-            ? (canPick ? '아직 공유한 팀 업무가 없습니다. 오른쪽 위 「팀 업무 가져오기」로 골라 주세요.' : '실장님이 공유한 팀 업무가 아직 없습니다.')
-            : '아직 올린 내용이 없습니다. 오른쪽 위 「새로 쓰기」로 시작하세요.'}
+            ? (canWrite ? '아직 공유한 팀 업무가 없습니다. 오른쪽 위 「팀 업무 가져오기」로 골라 주세요.' : '실장님이 공유한 팀 업무가 아직 없습니다.')
+            : canWrite ? '아직 올린 내용이 없습니다. 오른쪽 위 「새로 쓰기」로 시작하세요.' : '아직 올라온 내용이 없습니다.'}
         </div></div>
       )}
       <div className="exec-list">
@@ -120,7 +121,7 @@ export function ExecRoom({ onEdit }: PageProps) {
             <div key={i.id} className={`card exec-card${open ? ' open' : ''}${isDone(i) ? ' done' : ''}`}>
               <div className="exec-head" onClick={() => setOpenId(open ? null : i.id)}>
                 {i.kind === 'todo' ? (
-                  <button type="button" className={`exec-check${i.done_at ? ' on' : ''}`} aria-label={i.done_at ? '끝냄 취소' : '끝냄으로 표시'}
+                  <button type="button" className={`exec-check${i.done_at ? ' on' : ''}`} disabled={!canWrite} aria-label={i.done_at ? '끝냄 취소' : '끝냄으로 표시'}
                     onClick={e => { e.stopPropagation(); act(() => backend.setExecDone(i.id, !i.done_at), i.done_at ? '다시 진행으로 돌렸습니다' : '✓ 끝냄으로 표시했습니다'); }}>
                     {i.done_at ? '✓' : ''}
                   </button>
@@ -157,7 +158,7 @@ export function ExecRoom({ onEdit }: PageProps) {
                   )}
                   {i.body && <div className="exec-text">{i.body}</div>}
                   {i.url && <div className="small"><a href={i.url} target="_blank" rel="noopener noreferrer">{i.url}</a></div>}
-                  <FilesBox files={fs} meId={me?.id} profileName={profileName}
+                  <FilesBox files={fs} meId={me?.id} profileName={profileName} canUpload={canWrite}
                     onUpload={async list => {
                       let n = 0;
                       for (const f of list) { try { await backend.uploadExecFile(i.id, f); n++; } catch (e: any) { toast('올리지 못함: ' + (e?.message || e)); } }
@@ -191,10 +192,10 @@ export function ExecRoom({ onEdit }: PageProps) {
                     {t && <button type="button" className="btn btn-sm btn-ghost" onClick={() => onEdit(t)}>원래 업무 보기</button>}
                     <span className="spacer" />
                     {i.kind === 'task' ? (
-                      canPick && <button type="button" className="btn btn-sm btn-danger" onClick={() => {
+                      canWrite && <button type="button" className="btn btn-sm btn-danger" onClick={() => {
                         if (confirm('이 업무의 공유를 해제할까요?\n원래 업무는 그대로 남고, 대표님 공유 목록에서만 빠집니다.')) act(() => backend.deleteExecItem(i.id), '공유를 해제했습니다');
                       }}>공유 해제</button>
-                    ) : <>
+                    ) : canWrite && <>
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setEditing({ id: i.id, kind: i.kind as ExecItemInput['kind'], title: i.title, body: i.body, url: i.url, assignee_id: i.assignee_id, due_date: i.due_date })}>고치기</button>
                       <button type="button" className="btn btn-sm btn-danger" onClick={() => { if (confirm(`「${i.title}」을(를) 지울까요?`)) act(() => backend.deleteExecItem(i.id), '지웠습니다'); }}>지우기</button>
                     </>}
@@ -221,8 +222,8 @@ export function ExecRoom({ onEdit }: PageProps) {
   );
 }
 
-function FilesBox({ files, meId, profileName, onUpload, onOpen, onDelete }: {
-  files: ExecFile[]; meId?: string; profileName: (id: string | null) => string;
+function FilesBox({ files, meId, profileName, canUpload, onUpload, onOpen, onDelete }: {
+  files: ExecFile[]; meId?: string; profileName: (id: string | null) => string; canUpload: boolean;
   onUpload: (list: File[]) => Promise<void>; onOpen: (f: ExecFile) => void; onDelete: (f: ExecFile) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -236,7 +237,7 @@ function FilesBox({ files, meId, profileName, onUpload, onOpen, onDelete }: {
           {f.uploaded_by === meId && <button type="button" className="exec-cdel" onClick={() => onDelete(f)}>지우기</button>}
         </div>
       ))}
-      <div>
+      {canUpload && <div>
         <input ref={input} type="file" multiple hidden onChange={async e => {
           const list = [...(e.target.files || [])];
           e.target.value = '';
@@ -248,7 +249,7 @@ function FilesBox({ files, meId, profileName, onUpload, onOpen, onDelete }: {
           {Icon.upload}{busy ? '올리는 중…' : '파일 첨부'}
         </button>
         <span className="small muted" style={{ marginLeft: 8 }}>한 파일 20MB 까지</span>
-      </div>
+      </div>}
     </div>
   );
 }
