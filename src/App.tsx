@@ -145,19 +145,12 @@ function NoAccess() {
 }
 
 function Shell({ me }: { me: Profile }) {
-  const { isLead, canWrite, views, data, backend } = useApp();
+  const { isLead, canWrite, views, data } = useApp();
   const pendingKpi = data.kpis.filter(k => k.status === 'submitted').length;
-  // 실장·대표 공유: DB 명단에 있는 분만 메뉴가 생긴다 (확인 전·실패 시에는 숨김)
-  const [execOk, setExecOk] = useState(false);
+  // 실장·대표 공유: 메뉴는 모두에게 보이고, 누르면 DB 명단(실장·대표)만 내용이 보인다 (2026-12-31 팀장님 결정).
+  // 사내판(보기 전용 사본)에는 이 메뉴의 데이터가 없어 메뉴도 숨긴다.
   const [startHash] = useState(() => location.hash.slice(1));
-  useEffect(() => {
-    if (!SHOW_EXEC) return;
-    backend.execAccess().then(role => {
-      setExecOk(!!role);
-      if (role && startHash === 'exec') setPageRaw('exec'); // 공유 화면 주소로 들어왔으면 그대로 연다
-    }).catch(() => {});
-  }, [backend, startHash]);
-  const pages = (canWrite ? PAGES : PAGES.filter(p => p.viewer)).filter(p => p.id !== 'exec' || execOk);
+  const pages = (canWrite ? PAGES : PAGES.filter(p => p.viewer)).filter(p => p.id !== 'exec' || SHOW_EXEC);
   const [page, setPageRaw] = useState<PageId>(() => (pages.find(p => p.id === startHash)?.id) || 'dashboard');
   const setPage = (id: PageId) => { if (pages.some(p => p.id === id)) setPageRaw(id); };
   const [monday, setMonday] = useState(() => getMonday(new Date()));

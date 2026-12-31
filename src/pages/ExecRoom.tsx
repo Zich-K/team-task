@@ -68,6 +68,14 @@ export function ExecRoom({ onEdit }: PageProps) {
 
   if (err) return <div className="card card-pad"><div className="callout warn">불러오지 못했습니다: {err}</div></div>;
   if (!items) return <div className="muted" style={{ padding: 24 }}>불러오는 중…</div>;
+  // 명단(실장·대표)에 없는 분: 메뉴는 보이지만 내용은 볼 수 없다 (DB 에서도 0건으로 막혀 있음)
+  if (!role) return (
+    <div className="card"><div className="empty">
+      <div style={{ fontSize: 28, marginBottom: 8 }}>🔒</div>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>조회 권한이 없습니다</div>
+      <div>실장님과 대표님만 보실 수 있는 메뉴입니다.</div>
+    </div></div>
+  );
 
   const count = (k: Filter) => items.filter(i => k === 'all' || i.kind === k).length;
   const today = toISODate(new Date());
@@ -86,7 +94,7 @@ export function ExecRoom({ onEdit }: PageProps) {
       <div className="section-head">
         <div>
           <div className="card-title">실장·대표 공유</div>
-          <div className="card-sub">두 분만 보는 공간입니다 · 팀원·팀장 화면에는 보이지 않습니다{!canWrite && ' · 대표님은 조회와 댓글을 하실 수 있습니다'}</div>
+          <div className="card-sub">실장님과 대표님 두 분만 내용을 보실 수 있습니다{!canWrite && ' · 대표님은 조회와 댓글을 하실 수 있습니다'}</div>
         </div>
         <span className="spacer" />
         {canWrite && <button className="btn btn-sm" onClick={() => setPicking(true)}>{Icon.team}팀 업무 가져오기</button>}
