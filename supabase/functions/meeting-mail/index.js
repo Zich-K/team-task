@@ -474,7 +474,7 @@ async function sendNoticeMails(admin, token, profiles) {
 const EXEC_KIND = { task: '팀 업무', todo: '할 일', memo: '안건·메모', link: '자료' };
 export function buildExecMail({ actor, groups, test }) {
   const n = groups.reduce((s, g) => s + g.lines.length, 0);
-  const title = (actor ? actor + ' 님이 ' : '') + '실장·대표 공유에 새 내용을 올렸습니다' + (n > 1 ? ' (' + n + '건)' : '');
+  const title = (actor ? actor + ' 님이 ' : '') + '경영 데스크에 새 내용을 올렸습니다' + (n > 1 ? ' (' + n + '건)' : '');
   const rows = groups.map((g, i) => {
     const last = i === groups.length - 1;
     return '<tr>' +
@@ -482,11 +482,11 @@ export function buildExecMail({ actor, groups, test }) {
       cell(g.lines.map(l => '<div style="padding:2px 0">' + esc(l) + '</div>').join(''), { last, pad: '10px 8px' }) + '</tr>';
   }).join('');
   return shell({
-    kind: '실장·대표 공유', title, test,
+    kind: '경영 데스크', title, test,
     preheader: title,
     body: '<tr><td style="padding:0">' + grid(headRow([['글', 240], ['새로 올라온 것']]) + rows) + '</td></tr>',
-    button: '공유 메뉴 열기', link: APP_URL + '#exec',
-    foot: '댓글·파일 내용은 보안을 위해 메일에 담지 않습니다. 팀 업무관리 사이트의 「실장·대표 공유」 메뉴에서 확인해 주세요.<br>' +
+    button: '경영 데스크 열기', link: APP_URL + '#exec',
+    foot: '댓글·파일 내용은 보안을 위해 메일에 담지 않습니다. 팀 업무관리 사이트의 「경영 데스크」 메뉴에서 확인해 주세요.<br>' +
       '이어서 올린 것은 몇 분 모아 한 통으로 보내 드립니다.',
   });
 }
@@ -554,7 +554,7 @@ async function sendExecMails(admin, token, profiles) {
         });
       }
       const n = groups.reduce((s, g) => s + g.lines.length, 0);
-      const subject = (test ? '[시험 발송] ' : '') + '[실장·대표 공유] ' +
+      const subject = (test ? '[시험 발송] ' : '') + '[경영 데스크] ' +
         (groups.length === 1 && n === 1 ? groups[0].title : (actor?.name ? actor.name + ' 님이 ' : '') + '새 내용 ' + n + '건을 올렸습니다');
       const err = await relay(token, {
         to: [to.email.trim()], subject,
@@ -690,9 +690,13 @@ Deno.serve(async req => {
 
   const { data: setting } = await admin.from('private_settings').select('value').eq('key', 'mail_relay_token').maybeSingle();
   const { data: profiles } = await admin.from('profiles').select('id, name, email, active, role');
-  const tasks = await sendTaskMails(admin, setting?.value, profiles);
-  const meetings = await sendMeetingMails(admin, setting?.value, profiles);
-  const notices = await sendNoticeMails(admin, setting?.value, profiles);
+  // 경영 데스크만 보시는 분(조회 권한 + 명단, 곧 대표님)께는 회의록·업무 메일을 보내지 않는다 (2026-12-31 팀장님 결정, 0024)
+  const { data: deskRows } = await admin.from('exec_room_members').select('profile_id');
+  const desk = new Set((deskRows || []).map(m => m.profile_id));
+  const teamProfiles = (profiles || []).filter(p => !(p.role === 'viewer' && desk.has(p.id)));
+  const tasks = await sendTaskMails(admin, setting?.value, teamProfiles);
+  const meetings = await sendMeetingMails(admin, setting?.value, teamProfiles);
+  const notices = await sendNoticeMails(admin, setting?.value, teamProfiles);
   // 실장·대표 공유 (0023). 표가 없는 DB(사내 사본 등)에서는 조용히 건너뛴다
   let exec = await sendExecMails(admin, setting?.value, profiles);
   if (exec.error && /claim_exec_mails|does not exist|Could not find/i.test(exec.error)) exec = { sent: 0, note: 'exec_mails 없음' };

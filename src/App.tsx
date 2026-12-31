@@ -69,7 +69,7 @@ const PAGES: { id: PageId; label: string; icon: ReactNode; week?: boolean; lead?
   { id: 'mykpi', label: '내 KPI', icon: Icon.target, group: '평가', C: MyKpi },
   { id: 'eval', label: 'KPI 평가', icon: Icon.star, group: '평가', C: Evaluation },
   // 실장·대표 두 분(DB 명단)에게만 보인다 — 아래 Shell 에서 명단 확인 후 넣는다
-  { id: 'exec', label: '실장·대표 공유', icon: Icon.brief, viewer: true, group: '공유', C: ExecRoom },
+  { id: 'exec', label: '경영 데스크', icon: Icon.brief, viewer: true, group: '공유', C: ExecRoom },
   { id: 'admin', label: '관리', icon: Icon.gear, group: '설정', C: Admin },
 ];
 
@@ -210,7 +210,7 @@ function Shell({ me }: { me: Profile }) {
           <div className="brand">
             <img className="brand-logo" src={`${import.meta.env.BASE_URL}logo-mark.png`} alt="대원씨티에스" />
             <div className="hide-sm"><div className="brand-name">팀 업무 관리</div>
-              <div className="brand-sub">진행 중 {open.length}건{IS_DEMO ? ' · 예시 데이터' : ''}</div></div>
+              <div className="brand-sub">{execOnly ? '경영 데스크' : `진행 중 ${open.length}건`}{IS_DEMO ? ' · 예시 데이터' : ''}</div></div>
           </div>
           {/* 함께 쓰는 다른 사내 사이트 — 관리 > 바로가기에서 팀장이 바꾼다 */}
           {data.quickLinks.map((l, i) => (

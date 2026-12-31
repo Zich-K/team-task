@@ -62,7 +62,7 @@ function ExecShareButton({ t }: { t: TaskView }) {
   }, [backend, t.id]);
   if (!ready) return null;
   const toggle = async () => {
-    if (itemId && !confirm('실장·대표 공유를 해제할까요?\n이 업무에 붙은 파일·댓글도 공유 목록에서 사라집니다. (원래 업무는 그대로)')) return;
+    if (itemId && !confirm('경영 데스크 공유를 해제할까요?\n이 업무에 붙은 파일·댓글도 공유 목록에서 사라집니다. (원래 업무는 그대로)')) return;
     setBusy(true);
     try {
       if (itemId) {
@@ -72,7 +72,7 @@ function ExecShareButton({ t }: { t: TaskView }) {
       } else {
         await backend.exposeTasks([{ id: t.id, title: t.title }]);
         setItemId(await backend.execSharedItemId(t.id));
-        toast('✓ 실장·대표 공유에 올렸습니다 — 파일·댓글은 「실장·대표 공유」 메뉴에서');
+        toast('✓ 경영 데스크에 공유했습니다 — 파일·댓글은 「경영 데스크」 메뉴에서');
       }
     } catch (e: any) { toast('공유 실패: ' + (e?.message || e)); }
     setBusy(false);
@@ -81,7 +81,7 @@ function ExecShareButton({ t }: { t: TaskView }) {
     <button type="button" className="btn" onClick={toggle} disabled={busy}
       style={itemId ? { color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
       title={itemId ? '누르면 공유를 해제합니다' : '실장님·대표님만 보는 공유 메뉴에 이 업무를 올립니다'}>
-      {itemId ? '✓ 실장·대표 공유됨' : '실장·대표 공유'}
+      {itemId ? '✓ 경영 데스크 공유됨' : '경영 데스크에 공유'}
     </button>
   );
 }
