@@ -3,7 +3,8 @@
 //  - 업무 배정 메일 (migration 0017): 다른 사람이 나를 담당자로 넣으면 나에게. task_mails 대기열
 //  - 알림 3종 (migration 0018): 남이 내 업무를 바꿈 · 평가 공개 · 평일 아침 마감 요약. notice_mails 대기열
 //  - 확인 요청 (migration 0019): 요청 → 담당자('[확인 요청]', task_mails), 완료 보고 → 요청한 팀장(notice_mails)
-//  - 실장·대표 공유 (migration 0023): 명단의 한 분이 올리면 다른 분들에게 ('[실장·대표 공유]', exec_mails, 3분 묶음)
+//  - 경영기획TASK(옛 실장·대표 공유, migration 0023): 명단의 한 분이 올리면 다른 분들에게 ('[경영기획TASK]', exec_mails, 3분 묶음)
+//    경영기획TASK만 보시는 분(조회 권한 + 명단 = 대표님)께는 회의록·업무 메일을 보내지 않는다 (0024)
 //
 // 메일은 MDD 프로젝트의 mail-relay 함수를 거쳐 회사 noreply@ 로 나간다 — 회사 메일 앱 정보는
 // 그쪽에만 있다. 열쇠는 private_settings.mail_relay_token.
