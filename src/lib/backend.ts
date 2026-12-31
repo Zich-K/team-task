@@ -64,6 +64,8 @@ export interface Backend {
   saveExecItem(item: ExecItemInput): Promise<void>;
   /** 팀 업무를 골라 공유 (실장님만) */
   exposeTasks(tasks: { id: string; title: string }[]): Promise<void>;
+  /** 이 업무가 공유돼 있으면 그 공유 글 id (명단 밖이면 항상 null) */
+  execSharedItemId(taskId: string): Promise<string | null>;
   setExecDone(id: string, done: boolean): Promise<void>;
   /** 지우기 / 팀 업무는 공유 해제 (원래 업무는 그대로) */
   deleteExecItem(id: string): Promise<void>;
@@ -285,6 +287,10 @@ export const supabaseBackend: Backend = {
   },
   async exposeTasks(tasks) {
     if (tasks.length) must(await supabase.from('exec_items').insert(tasks.map(t => ({ kind: 'task', task_id: t.id, title: t.title.trim() || '(이름 없는 업무)' }))));
+  },
+  async execSharedItemId(taskId) {
+    const { data, error } = await supabase.from('exec_items').select('id').eq('task_id', taskId).is('deleted_at', null).maybeSingle();
+    return error ? null : (data?.id ?? null);
   },
   async uploadExecFile(itemId, file) {
     if (file.size > EXEC_FILE_MAX) throw new Error(`${file.name}: 20MB 를 넘는 파일은 올릴 수 없습니다`);

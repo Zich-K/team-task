@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useApp } from '../lib/store';
-import { STATUSES, type Status, type TaskView } from '../lib/types';
+import { STATUSES, type ExecRole, type Status, type TaskView } from '../lib/types';
 import { normTitle, similarity } from '../lib/logic';
 import { Modal, StatusBadge } from './ui';
 import { RequestPanel } from './Requests';
@@ -37,6 +37,52 @@ function TaskReadOnly({ t, onClose }: { t: TaskView; onClose: () => void }) {
         {rows.map(([l, v]) => <Fragment key={l}><span className="muted">{l}</span><span style={{ whiteSpace: 'pre-wrap' }}>{v}</span></Fragment>)}
       </div>
     </Modal>
+  );
+}
+
+// ── 실장·대표 공유: 쓰기 권한(명단의 can_write)이 있는 분의 업무 창에만 보이는 공유 버튼 (2026-12-31 팀장님 요청) ──
+const SHOW_EXEC = import.meta.env.VITE_DW !== '1';
+let execRoleOnce: Promise<ExecRole> | null = null; // 화면을 새로 열 때까지 한 번만 묻는다
+
+function ExecShareButton({ t }: { t: TaskView }) {
+  const { backend, toast } = useApp();
+  const [ready, setReady] = useState(false);
+  const [itemId, setItemId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!SHOW_EXEC) return;
+    let alive = true;
+    if (!execRoleOnce) execRoleOnce = backend.execAccess().catch(() => null);
+    execRoleOnce.then(async role => {
+      if (!alive || role !== 'write') return;
+      const id = await backend.execSharedItemId(t.id).catch(() => null);
+      if (alive) { setItemId(id); setReady(true); }
+    });
+    return () => { alive = false; };
+  }, [backend, t.id]);
+  if (!ready) return null;
+  const toggle = async () => {
+    if (itemId && !confirm('실장·대표 공유를 해제할까요?\n이 업무에 붙은 파일·댓글도 공유 목록에서 사라집니다. (원래 업무는 그대로)')) return;
+    setBusy(true);
+    try {
+      if (itemId) {
+        await backend.deleteExecItem(itemId);
+        setItemId(null);
+        toast('공유를 해제했습니다');
+      } else {
+        await backend.exposeTasks([{ id: t.id, title: t.title }]);
+        setItemId(await backend.execSharedItemId(t.id));
+        toast('✓ 실장·대표 공유에 올렸습니다 — 파일·댓글은 「실장·대표 공유」 메뉴에서');
+      }
+    } catch (e: any) { toast('공유 실패: ' + (e?.message || e)); }
+    setBusy(false);
+  };
+  return (
+    <button type="button" className="btn" onClick={toggle} disabled={busy}
+      style={itemId ? { color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
+      title={itemId ? '누르면 공유를 해제합니다' : '실장님·대표님만 보는 공유 메뉴에 이 업무를 올립니다'}>
+      {itemId ? '✓ 실장·대표 공유됨' : '실장·대표 공유'}
+    </button>
   );
 }
 
@@ -129,7 +175,10 @@ function TaskEditor({ draft, onClose }: { draft: TaskDraft; onClose: () => void 
   return (
     <Modal title={t ? '업무 수정' : '업무 추가'} onClose={onClose}
       actions={<>
-        {t && <button className="btn btn-danger" onClick={remove} style={{ marginRight: 'auto' }}>삭제</button>}
+        {t && <div style={{ marginRight: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-danger" onClick={remove}>삭제</button>
+          <ExecShareButton t={t} />
+        </div>}
         <button className="btn" onClick={onClose}>취소</button>
         <button className="btn btn-primary" onClick={save} disabled={busy}>{busy ? '저장 중…' : '저장'}</button>
       </>}>

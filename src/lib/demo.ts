@@ -359,6 +359,10 @@ export const demoBackend: Backend = {
         done_at: null, created_by: DEMO_PROFILE_ID, created_at: now(), updated_at: now(), deleted_at: null });
     }
   },
+  async execSharedItemId(taskId) {
+    if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return null;
+    return db.execItems.find(x => x.task_id === taskId && !x.deleted_at)?.id ?? null;
+  },
   async uploadExecFile(itemId, file) {
     writerOnly();
     if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name}: 20MB 를 넘는 파일은 올릴 수 없습니다`);
