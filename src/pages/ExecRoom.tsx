@@ -130,7 +130,7 @@ export function ExecRoom({ onEdit }: PageProps) {
     <div className="exec-room">
       <div className="section-head">
         <div>
-          <div className="card-title">경영 데스크</div>
+          <div className="card-title">경영기획TASK</div>
           <div className="card-sub">실장님과 대표님 두 분만 내용을 보실 수 있습니다{!canWrite && ' · 대표님은 조회와 댓글을 하실 수 있습니다'}</div>
         </div>
         <span className="spacer" />
