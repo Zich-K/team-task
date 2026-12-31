@@ -31,7 +31,8 @@ if (Test-Path $target) { Remove-Item -Recurse -Force $target }
 Copy-Item -Recurse (Join-Path $repo 'dist-v2') $target
 
 git -C $wt add v2
-$outside = git -C $wt status --porcelain | Where-Object { $_ -notmatch '^\S*\s+v2/' }
+# 상태 두 글자(XY) 뒤가 v2/ 인지만 본다 — git add 가 백신 잠금으로 일부 못 담아도(' D v2/…') v2 밖으로 오판하지 않게
+$outside = git -C $wt status --porcelain | Where-Object { $_ -notmatch '^.. v2/' }
 if ($outside) { throw "v2 밖의 파일이 바뀌었습니다: $outside" }
 git -C $wt commit -m "publish v2 ($rev) — 새 사이트 병행 게시, 기존 사이트 그대로"
 git -C $wt push origin HEAD:main
