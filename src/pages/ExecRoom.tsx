@@ -3,7 +3,7 @@ import { useApp } from '../lib/store';
 import {
   EXEC_KIND_LABEL, type ExecComment, type ExecFile, type ExecItem, type ExecItemInput, type ExecKind, type ExecRole, type TaskView,
 } from '../lib/types';
-import { toISODate } from '../lib/logic';
+import { addDays, getMonday, toISODate } from '../lib/logic';
 import { AutoTextarea, Avatar, Icon, Modal, Seg, StatusBadge, Toggle } from '../components/ui';
 import type { PageProps } from './Lists';
 
@@ -19,6 +19,10 @@ import type { PageProps } from './Lists';
  */
 
 type Filter = 'all' | ExecKind;
+/** 맨 위 요약 칸을 눌러 거르기: 진행 중 / 마감 지남 / 이번 주 마감 / 새로 올라온 것 */
+type Quick = 'open' | 'late' | 'week' | 'new' | null;
+/** 마감까지 남은 날 (오늘 0, 지났으면 음수) */
+const daysLeft = (ymd: string, today: string) => Math.round((Date.parse(ymd) - Date.parse(today)) / 86400e3);
 
 const md = (iso: string | null) => {
   if (!iso) return '';
@@ -52,7 +56,7 @@ export function ExecRoom({ onEdit }: PageProps) {
   const [picking, setPicking] = useState(false);
   // 이번에 열기 전 마지막으로 본 때 — 그 뒤에 다른 분이 올린 것을 '새 글'로 표시 (화면을 떠날 때까지 그대로)
   const [seenAt, setSeenAt] = useState<string | null>(null);
-  const [onlyNew, setOnlyNew] = useState(false);
+  const [quick, setQuick] = useState<Quick>(null);
 
   const load = useCallback(async () => {
     try {
@@ -118,10 +122,24 @@ export function ExecRoom({ onEdit }: PageProps) {
   const hasNew = (i: ExecItem) => { const n = newOf(i); return n.item || n.files > 0 || n.comments > 0; };
   const newTotal = items.reduce((s, i) => { const n = newOf(i); return { item: s.item + Number(n.item), files: s.files + n.files, comments: s.comments + n.comments }; }, { item: 0, files: 0, comments: 0 });
   const newSum = newTotal.item + newTotal.files + newTotal.comments;
+  // 마감: 팀 업무는 원래 업무의 마감일, 할 일은 적은 마감일 (끝난 것은 없음)
+  const dueOf = (i: ExecItem): string | null => {
+    if (isDone(i)) return null;
+    if (i.kind === 'task') return taskById.get(i.task_id!)?.end_date || null;
+    return i.kind === 'todo' ? i.due_date : null;
+  };
+  const weekEnd = toISODate(addDays(getMonday(new Date()), 6));
+  const quickMatch: Record<Exclude<Quick, null>, (i: ExecItem) => boolean> = {
+    open: i => !isDone(i),
+    late: i => { const d = dueOf(i); return !!d && d < today; },
+    week: i => { const d = dueOf(i); return !!d && d >= today && d <= weekEnd; },
+    new: hasNew,
+  };
+  const qCount = (q: Exclude<Quick, null>) => items.filter(quickMatch[q]).length;
   const shown = items
     .filter(i => filter === 'all' || i.kind === filter)
     .filter(i => !(hideDone && isDone(i)))
-    .filter(i => !onlyNew || hasNew(i))
+    .filter(i => !quick || quickMatch[quick](i))
     // 끝난 것은 아래로, 새 글이 있는 것은 위로, 나머지는 최근 것부터 (DB 에서 이미 최근순)
     .sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || Number(hasNew(b)) - Number(hasNew(a)));
   const sharedTaskIds = new Set(items.filter(i => i.kind === 'task').map(i => i.task_id!));
@@ -139,21 +157,34 @@ export function ExecRoom({ onEdit }: PageProps) {
           {Icon.plus}새로 쓰기
         </button>}
       </div>
+      {/* 한눈에 보기: 칸을 누르면 그것만, 다시 누르면 전체 */}
+      <div className="metrics exec-metrics">
+        {([
+          ['open', '진행 중', qCount('open'), '끝나지 않은 것', 'blue'],
+          ['late', '마감 지남', qCount('late'), '바로 확인 필요', 'red'],
+          ['week', '이번 주 마감', qCount('week'), `~ ${mdDate(weekEnd)}(일)까지`, 'warn'],
+          ['new', '새로 올라온 것', qCount('new'),
+            newSum ? [newTotal.item && `글 ${newTotal.item}`, newTotal.files && `파일 ${newTotal.files}`, newTotal.comments && `댓글 ${newTotal.comments}`].filter(Boolean).join(' · ') : '마지막으로 보신 뒤', 'red'],
+        ] as [Exclude<Quick, null>, string, number, string, string][]).map(([q, label, n, sub, tone]) => (
+          <button key={q} className={`card metric metric-btn ${n ? tone : 'zero'}${quick === q ? ' on' : ''}`} onClick={() => setQuick(quick === q ? null : q)}>
+            <div className="label">{q === 'new' && n > 0 && <span className="exec-new">NEW</span>}{label}</div>
+            <div className="value">{n}</div><div className="sub">{sub}</div>
+          </button>
+        ))}
+      </div>
+      {quick && (
+        <div className="exec-quickbar">
+          <span><b>{({ open: '진행 중', late: '마감 지남', week: '이번 주 마감', new: '새로 올라온 것' } as const)[quick]}</b>만 보는 중</span>
+          <button className="btn btn-sm" onClick={() => setQuick(null)}>전체 보기</button>
+        </div>
+      )}
       <div className="row" style={{ marginBottom: 12 }}>
         <Seg value={filter} onChange={setFilter} options={[
           ['all', `전체 ${count('all')}`], ['task', `팀 업무 ${count('task')}`], ['todo', `할 일 ${count('todo')}`],
           ['memo', `안건·메모 ${count('memo')}`], ['link', `자료 ${count('link')}`],
         ]} />
         <Toggle on={hideDone} onChange={setHideDone}>끝난 것 숨기기</Toggle>
-        {newSum > 0 && <Toggle on={onlyNew} onChange={setOnlyNew}>새 것만</Toggle>}
       </div>
-      {newSum > 0 && (
-        <div className="exec-newbar">
-          <span className="exec-new">NEW</span>
-          <b>마지막으로 보신 뒤 새로 올라온 것 {newSum}건</b>
-          <span className="muted">{[newTotal.item && `글 ${newTotal.item}`, newTotal.files && `파일 ${newTotal.files}`, newTotal.comments && `댓글 ${newTotal.comments}`].filter(Boolean).join(' · ')}</span>
-        </div>
-      )}
 
       {shown.length === 0 && (
         <div className="card"><div className="empty">
@@ -168,10 +199,12 @@ export function ExecRoom({ onEdit }: PageProps) {
           const cs = commentsOf(i.id);
           const fs = filesOf(i.id);
           const t = i.kind === 'task' ? taskById.get(i.task_id!) : undefined;
-          const late = i.kind === 'todo' && !i.done_at && i.due_date && i.due_date < today;
-          const taskLate = t && t.status !== '완료' && t.end_date && t.end_date < today;
+          // 마감은 카드 오른쪽 큰 표시로 (끝난 것은 표시 없음)
           const nw = newOf(i);
           const anyNew = nw.item || nw.files > 0 || nw.comments > 0;
+          const due = dueOf(i);
+          const dl = due ? daysLeft(due, today) : null;
+          const lastC = cs.length ? cs[cs.length - 1] : null;
           return (
             <div key={i.id} className={`card exec-card${open ? ' open' : ''}${isDone(i) ? ' done' : ''}${anyNew ? ' has-new' : ''}`}>
               <div className="exec-head" onClick={() => setOpenId(open ? null : i.id)}>
@@ -188,11 +221,9 @@ export function ExecRoom({ onEdit }: PageProps) {
                     {i.kind === 'task' && (t ? <>
                       {t.assignee_id && <span className="who"><Avatar name={profileName(t.assignee_id)} color={colorOf(t.assignee_id)} size={18} />{profileName(t.assignee_id)}</span>}
                       <StatusBadge s={t.status} />
-                      {t.end_date && <span className={taskLate ? 'exec-late' : ''}>마감 {mdDate(t.end_date)}{taskLate ? ' · 지남' : ''}</span>}
                       <span>공유 {profileName(i.created_by)} · {md(i.created_at)}</span>
                     </> : <span className="exec-late">원래 업무가 지워졌거나 합쳐졌습니다</span>)}
                     {i.kind === 'todo' && i.assignee_id && <span className="who"><Avatar name={profileName(i.assignee_id)} color={colorOf(i.assignee_id)} size={18} />{profileName(i.assignee_id)}</span>}
-                    {i.kind === 'todo' && i.due_date && <span className={late ? 'exec-late' : ''}>마감 {mdDate(i.due_date)}{late ? ' · 지남' : ''}</span>}
                     {i.done_at && <span>끝냄 {md(i.done_at)}</span>}
                     {i.kind !== 'task' && <span>{profileName(i.created_by)} · {md(i.created_at)}</span>}
                     {fs.length > 0 && <span className={`exec-ccount${nw.files ? ' fresh' : ''}`}>파일 {fs.length}{nw.files > 0 && ` · 새 ${nw.files}`}</span>}
@@ -200,9 +231,23 @@ export function ExecRoom({ onEdit }: PageProps) {
                   </div>
                 </div>
                 {i.url && <a className="chip" href={i.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>열기 ↗</a>}
+                {due && dl !== null && (
+                  <div className={`exec-due ${dl < 0 ? 'late' : dl <= 3 ? 'soon' : ''}`} title={`마감 ${mdDate(due)}`}>
+                    <b>{dl < 0 ? `${-dl}일 지남` : dl === 0 ? '오늘 마감' : `D-${dl}`}</b>
+                    <span>마감 {mdDate(due)}</span>
+                  </div>
+                )}
               </div>
               {!open && i.body && <div className="exec-preview">{i.body}</div>}
               {!open && t && t.note && <div className="exec-preview">{t.note}</div>}
+              {!open && lastC && (
+                <div className={`exec-lastc${isNew(lastC.created_at, lastC.author_id) ? ' fresh' : ''}`} onClick={() => setOpenId(i.id)}>
+                  <span aria-hidden>💬</span>
+                  <b>{profileName(lastC.author_id)}</b>
+                  <span className="exec-lastc-body">{lastC.body}</span>
+                  <span className="exec-lastc-at">{md(lastC.created_at)}</span>
+                </div>
+              )}
               {open && (
                 <div className="exec-body">
                   {t && (t.note || t.block_note) && (
