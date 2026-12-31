@@ -51,6 +51,13 @@ export function ExecRoom({ onEdit }: PageProps) {
     } catch (e: any) { setErr(e?.message || String(e)); }
   }, [backend]);
   useEffect(() => { load(); }, [load]);
+  // 파일을 첨부 칸 밖에 놓쳤을 때 브라우저가 그 파일을 열며 사이트를 떠나지 않게 막는다
+  useEffect(() => {
+    const stop = (e: DragEvent) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); };
+    window.addEventListener('dragover', stop);
+    window.addEventListener('drop', stop);
+    return () => { window.removeEventListener('dragover', stop); window.removeEventListener('drop', stop); };
+  }, []);
 
   /** 저장·삭제 후 다시 읽기. 실패하면 알리고 false */
   const act = async (fn: () => Promise<void>, ok?: string) => {
@@ -236,28 +243,42 @@ function FilesBox({ files, meId, profileName, canUpload, onUpload, onOpen, onDel
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
+  const upload = async (list: File[]) => {
+    if (!list.length || busy) return;
+    setBusy(true);
+    try { await onUpload(list); } finally { setBusy(false); }
+  };
+  const hasFiles = (e: React.DragEvent) => [...e.dataTransfer.types].includes('Files');
   return (
     <div className="exec-files">
       {files.map(f => (
         <div key={f.id} className="exec-file">
           <button type="button" className="exec-fname" onClick={() => onOpen(f)} title="받기">{Icon.download}<span>{f.name}</span></button>
           <span className="small muted">{sizeText(f.size)} · {profileName(f.uploaded_by)} {md(f.created_at)}</span>
-          {f.uploaded_by === meId && <button type="button" className="exec-cdel" onClick={() => onDelete(f)}>지우기</button>}
+          {/* 지우기는 올린 분만 (DB 에서도 올린 분만 지울 수 있다) */}
+          {f.uploaded_by === meId && <button type="button" className="btn btn-sm btn-danger exec-fdel" onClick={() => onDelete(f)}>삭제</button>}
         </div>
       ))}
-      {canUpload && <div>
-        <input ref={input} type="file" multiple hidden onChange={async e => {
-          const list = [...(e.target.files || [])];
-          e.target.value = '';
-          if (!list.length) return;
-          setBusy(true);
-          try { await onUpload(list); } finally { setBusy(false); }
-        }} />
-        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => input.current?.click()}>
-          {Icon.upload}{busy ? '올리는 중…' : '파일 첨부'}
-        </button>
-        <span className="small muted" style={{ marginLeft: 8 }}>한 파일 20MB 까지</span>
-      </div>}
+      {canUpload && (
+        // 파일을 끌어다 놓거나 「파일 고르기」로 첨부 (2026-12-31 팀장님 요청)
+        <div className={`exec-drop${over ? ' over' : ''}${busy ? ' busy' : ''}`}
+          onDragEnter={e => { if (hasFiles(e)) { e.preventDefault(); setOver(true); } }}
+          onDragOver={e => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOver(true); } }}
+          onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
+          onDrop={e => { if (!hasFiles(e)) return; e.preventDefault(); setOver(false); upload([...e.dataTransfer.files]); }}>
+          <input ref={input} type="file" multiple hidden onChange={e => {
+            const list = [...(e.target.files || [])];
+            e.target.value = '';
+            upload(list);
+          }} />
+          <span className="exec-drop-icon">{Icon.upload}</span>
+          <span className="exec-drop-text">
+            {busy ? '올리는 중…' : over ? '여기에 놓으면 첨부됩니다' : <><span className="exec-drop-hint">파일을 여기로 끌어다 놓거나 </span><button type="button" className="exec-drop-pick" disabled={busy} onClick={() => input.current?.click()}>파일 고르기</button></>}
+          </span>
+          <span className="small muted">한 파일 20MB 까지</span>
+        </div>
+      )}
     </div>
   );
 }
