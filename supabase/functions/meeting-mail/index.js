@@ -3,6 +3,7 @@
 //  - 업무 배정 메일 (migration 0017): 다른 사람이 나를 담당자로 넣으면 나에게. task_mails 대기열
 //  - 알림 3종 (migration 0018): 남이 내 업무를 바꿈 · 평가 공개 · 평일 아침 마감 요약. notice_mails 대기열
 //  - 확인 요청 (migration 0019): 요청 → 담당자('[확인 요청]', task_mails), 완료 보고 → 요청한 팀장(notice_mails)
+//  - 실장·대표 공유 (migration 0023): 명단의 한 분이 올리면 다른 분들에게 ('[실장·대표 공유]', exec_mails, 3분 묶음)
 //
 // 메일은 MDD 프로젝트의 mail-relay 함수를 거쳐 회사 noreply@ 로 나간다 — 회사 메일 앱 정보는
 // 그쪽에만 있다. 열쇠는 private_settings.mail_relay_token.
@@ -468,6 +469,108 @@ async function sendNoticeMails(admin, token, profiles) {
   return { sent, failed, skipped };
 }
 
+// ── 실장·대표 공유 (migration 0023) ──
+// groups = [{ title, kindLabel, lines: ['새로 공유했습니다', '파일 · 현황.pdf', '댓글 2개'] }]
+const EXEC_KIND = { task: '팀 업무', todo: '할 일', memo: '안건·메모', link: '자료' };
+export function buildExecMail({ actor, groups, test }) {
+  const n = groups.reduce((s, g) => s + g.lines.length, 0);
+  const title = (actor ? actor + ' 님이 ' : '') + '실장·대표 공유에 새 내용을 올렸습니다' + (n > 1 ? ' (' + n + '건)' : '');
+  const rows = groups.map((g, i) => {
+    const last = i === groups.length - 1;
+    return '<tr>' +
+      cell('<div style="font-size:12px;color:#75787b;padding-bottom:2px">' + esc(g.kindLabel) + '</div><div style="font-size:14px;font-weight:bold">' + esc(g.title) + '</div>', { last, width: 240, pad: '10px 8px' }) +
+      cell(g.lines.map(l => '<div style="padding:2px 0">' + esc(l) + '</div>').join(''), { last, pad: '10px 8px' }) + '</tr>';
+  }).join('');
+  return shell({
+    kind: '실장·대표 공유', title, test,
+    preheader: title,
+    body: '<tr><td style="padding:0">' + grid(headRow([['글', 240], ['새로 올라온 것']]) + rows) + '</td></tr>',
+    button: '공유 메뉴 열기', link: APP_URL + '#exec',
+    foot: '댓글·파일 내용은 보안을 위해 메일에 담지 않습니다. 팀 업무관리 사이트의 「실장·대표 공유」 메뉴에서 확인해 주세요.<br>' +
+      '이어서 올린 것은 몇 분 모아 한 통으로 보내 드립니다.',
+  });
+}
+
+async function sendExecMails(admin, token, profiles) {
+  const { data: rows, error } = await admin.rpc('claim_exec_mails');
+  if (error) return { error: error.message };
+  if (!rows?.length) return { sent: 0 };
+
+  const done = (ids, patch) => admin.from('exec_mails').update(patch).in('id', ids);
+  if (!token) {
+    await done(rows.map(r => r.id), { status: 'skipped', error: '메일 중계 열쇠가 없습니다 (private_settings.mail_relay_token).' });
+    return { skipped: rows.length };
+  }
+  const byId = new Map((profiles || []).map(p => [p.id, p]));
+  // 지금도 명단에 있는 분에게만 (대표님은 조회 권한이라도 받는다)
+  const { data: members } = await admin.from('exec_room_members').select('profile_id');
+  const inRoom = new Set((members || []).map(m => m.profile_id));
+  const itemIds = [...new Set(rows.map(r => r.item_id).filter(Boolean))];
+  const { data: items } = itemIds.length
+    ? await admin.from('exec_items').select('id, kind, title, deleted_at').in('id', itemIds)
+    : { data: [] };
+  const itemById = new Map((items || []).map(i => [i.id, i]));
+
+  let sent = 0, failed = 0, skipped = 0;
+  const bundles = new Map(); // 받는 분 + 올린 분 (+시험) → 묶음
+  for (const r of rows) {
+    const to = byId.get(r.recipient_id);
+    const it = r.item_id ? itemById.get(r.item_id) : null;
+    let why = '';
+    if (!to || !to.active || !to.email) why = '받을 사람이 없거나 메일 주소가 없습니다.';
+    else if (r.what !== 'test' && !inRoom.has(r.recipient_id)) why = '받는 분이 공유 명단에서 빠졌습니다.';
+    else if (r.what !== 'test' && (!it || it.deleted_at)) why = '그 사이 글이 지워졌거나 공유가 해제되었습니다.';
+    if (why) { await done([r.id], { status: 'skipped', error: why }); skipped++; continue; }
+    const key = r.recipient_id + '|' + (r.actor_id || '') + '|' + (r.what === 'test' ? 'test' : '');
+    if (!bundles.has(key)) bundles.set(key, []);
+    bundles.get(key).push(r);
+  }
+
+  for (const list of bundles.values()) {
+    const ids = list.map(r => r.id);
+    try {
+      const to = byId.get(list[0].recipient_id);
+      const actor = byId.get(list[0].actor_id);
+      const test = list[0].what === 'test';
+      let groups;
+      if (test) {
+        groups = [{ kindLabel: '팀 업무', title: '(시험) 장기재고 처리 방안', lines: ['새로 공유했습니다', '파일 · 현황_12월.xlsx', '댓글 1개'] }];
+      } else {
+        const byItem = new Map();
+        for (const r of list) {
+          if (!byItem.has(r.item_id)) byItem.set(r.item_id, { posted: false, files: [], comments: 0 });
+          const g = byItem.get(r.item_id);
+          if (r.what === 'item') g.posted = true;
+          else if (r.what === 'file') g.files.push(r.label || '파일');
+          else g.comments++;
+        }
+        groups = [...byItem.entries()].map(([id, g]) => {
+          const it = itemById.get(id);
+          const lines = [];
+          if (g.posted) lines.push(it.kind === 'task' ? '새로 공유했습니다' : '새로 올렸습니다');
+          for (const f of g.files) lines.push('파일 · ' + f);
+          if (g.comments) lines.push('댓글 ' + g.comments + '개');
+          return { kindLabel: EXEC_KIND[it.kind] || '', title: it.title, lines };
+        });
+      }
+      const n = groups.reduce((s, g) => s + g.lines.length, 0);
+      const subject = (test ? '[시험 발송] ' : '') + '[실장·대표 공유] ' +
+        (groups.length === 1 && n === 1 ? groups[0].title : (actor?.name ? actor.name + ' 님이 ' : '') + '새 내용 ' + n + '건을 올렸습니다');
+      const err = await relay(token, {
+        to: [to.email.trim()], subject,
+        html: buildExecMail({ actor: actor?.name || '', groups, test }),
+        replyTo: actor?.email ? { email: actor.email, name: actor.name } : undefined,
+      });
+      if (err) { await done(ids, { status: 'failed', recipients: [to.email.trim()], error: err }); failed += ids.length; }
+      else { await done(ids, { status: 'sent', recipients: [to.email.trim()], sent_at: new Date().toISOString(), error: null }); sent += ids.length; }
+    } catch (e) {
+      await done(ids, { status: 'failed', error: String(e?.message || e).slice(0, 500) });
+      failed += ids.length;
+    }
+  }
+  return { sent, failed, skipped };
+}
+
 async function relay(token, payload) {
   const res = await fetch(RELAY_URL, {
     method: 'POST',
@@ -590,8 +693,11 @@ Deno.serve(async req => {
   const tasks = await sendTaskMails(admin, setting?.value, profiles);
   const meetings = await sendMeetingMails(admin, setting?.value, profiles);
   const notices = await sendNoticeMails(admin, setting?.value, profiles);
-  const bad = tasks.error || meetings.error || notices.error;
-  return json({ ok: !bad, meetings, tasks, notices }, bad ? 500 : 200);
+  // 실장·대표 공유 (0023). 표가 없는 DB(사내 사본 등)에서는 조용히 건너뛴다
+  let exec = await sendExecMails(admin, setting?.value, profiles);
+  if (exec.error && /claim_exec_mails|does not exist|Could not find/i.test(exec.error)) exec = { sent: 0, note: 'exec_mails 없음' };
+  const bad = tasks.error || meetings.error || notices.error || exec.error;
+  return json({ ok: !bad, meetings, tasks, notices, exec }, bad ? 500 : 200);
 });
 
 async function sendMeetingMails(admin, token, profiles) {

@@ -3,7 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase, IS_DEMO } from './lib/supabase';
 import { supabaseBackend, type Backend } from './lib/backend';
 import { AppProvider, useApp } from './lib/store';
-import type { AppData, Profile, TaskView } from './lib/types';
+import type { AppData, ExecRole, Profile, TaskView } from './lib/types';
 import { addDays, formatWeekLabel, getMonday } from './lib/logic';
 import { Avatar, Icon, titleOf } from './components/ui';
 import { TaskModal, type TaskDraft } from './components/TaskModal';
@@ -145,13 +145,36 @@ function NoAccess() {
 }
 
 function Shell({ me }: { me: Profile }) {
-  const { isLead, canWrite, views, data } = useApp();
+  const { isLead, canWrite, views, data, backend } = useApp();
   const pendingKpi = data.kpis.filter(k => k.status === 'submitted').length;
   // 실장·대표 공유: 메뉴는 모두에게 보이고, 누르면 DB 명단(실장·대표)만 내용이 보인다 (2026-12-31 팀장님 결정).
   // 사내판(보기 전용 사본)에는 이 메뉴의 데이터가 없어 메뉴도 숨긴다.
+  //  - 조회 권한(대표님)이 명단에 있으면 이 메뉴만 보인다 (2026-12-31 팀장님 결정: "대표님은 다른 메뉴들은 노출이 안됐으면")
+  //  - 메뉴 탭 숫자 = 마지막으로 본 뒤 다른 분이 올린 글·파일·댓글 수
+  const [execRole, setExecRole] = useState<ExecRole | undefined>(SHOW_EXEC ? undefined : null);
+  const [execNew, setExecNew] = useState(0);
+  useEffect(() => {
+    if (!SHOW_EXEC) return;
+    backend.execAccess().then(setExecRole).catch(() => setExecRole(null));
+  }, [backend]);
+  useEffect(() => {
+    if (!execRole) return;
+    let alive = true;
+    const refresh = () => backend.execUnreadCount().then(n => { if (alive) setExecNew(n); }).catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 120_000);
+    const onSeen = () => setExecNew(0);
+    window.addEventListener('exec-seen', onSeen);
+    return () => { alive = false; clearInterval(timer); window.removeEventListener('exec-seen', onSeen); };
+  }, [backend, execRole]);
+  const execOnly = !canWrite && !!execRole;
   const [startHash] = useState(() => location.hash.slice(1));
-  const pages = (canWrite ? PAGES : PAGES.filter(p => p.viewer)).filter(p => p.id !== 'exec' || SHOW_EXEC);
-  const [page, setPageRaw] = useState<PageId>(() => (pages.find(p => p.id === startHash)?.id) || 'dashboard');
+  const pages = execOnly
+    ? PAGES.filter(p => p.id === 'exec')
+    : (canWrite ? PAGES : PAGES.filter(p => p.viewer)).filter(p => p.id !== 'exec' || SHOW_EXEC);
+  const [pageState, setPageRaw] = useState<PageId>(() => (pages.find(p => p.id === startHash)?.id) || 'dashboard');
+  // 보이는 메뉴가 바뀌면(대표님 확인이 끝나면) 첫 메뉴로
+  const page: PageId = pages.some(p => p.id === pageState) ? pageState : (pages.find(p => p.id === startHash)?.id || pages[0].id);
   const setPage = (id: PageId) => { if (pages.some(p => p.id === id)) setPageRaw(id); };
   const [monday, setMonday] = useState(() => getMonday(new Date()));
   const [search, setSearch] = useState('');
@@ -176,6 +199,9 @@ function Shell({ me }: { me: Profile }) {
     onAdd: d => setDraft({ assigneeId: d?.assigneeId, mainTitle: d?.mainTitle }),
     go: (id: string) => setPage(id as PageId),
   };
+
+  // 조회 권한은 공유 명단 확인이 끝날 때까지 기다린다 (대표님 화면에 다른 메뉴가 잠깐 보였다 사라지지 않게)
+  if (!canWrite && execRole === undefined) return <div className="muted" style={{ padding: 24 }}>불러오는 중…</div>;
 
   return (
     <div className="app">
@@ -223,6 +249,7 @@ function Shell({ me }: { me: Profile }) {
             <button key={p.id} className={`tab${p.id === page ? ' active' : ''}${p.id === 'admin' ? ' tab-end' : ''}`} onClick={() => setPage(p.id)}>
               {label(p)}
               {p.id === 'mykpi' && isLead && pendingKpi > 0 && <span className="nav-badge">{pendingKpi}</span>}
+              {p.id === 'exec' && execNew > 0 && <span className="nav-badge" title="새로 올라온 것">{execNew}</span>}
             </button>
           ))}
         </nav>

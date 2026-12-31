@@ -31,6 +31,13 @@ const okUrl = (u: string) => !u.trim() || /^https?:\/\/\S+$/i.test(u.trim());
 const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
 const taskName = (t: TaskView) => (t.mainTitle && t.mainTitle !== t.title ? `${t.mainTitle} › ${t.title}` : t.title);
 
+// 화면이 열릴 때 '봤다'를 한 번만 기록한다 (개발 화면처럼 두 번 불려도 두 번째가 '방금 봄'으로 덮어 새 글 표시를 지우지 않게)
+let seenCall: { at: number; p: Promise<string | null> } | null = null;
+function markSeenOnce(b: { execMarkSeen(): Promise<string | null> }) {
+  if (!seenCall || Date.now() - seenCall.at > 3000) seenCall = { at: Date.now(), p: b.execMarkSeen() };
+  return seenCall.p;
+}
+
 export function ExecRoom({ onEdit }: PageProps) {
   const { backend, me, allProfiles, profileName, toast, views } = useApp();
   const [role, setRole] = useState<ExecRole>(null);
@@ -43,6 +50,9 @@ export function ExecRoom({ onEdit }: PageProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState<ExecItemInput | null>(null);
   const [picking, setPicking] = useState(false);
+  // 이번에 열기 전 마지막으로 본 때 — 그 뒤에 다른 분이 올린 것을 '새 글'로 표시 (화면을 떠날 때까지 그대로)
+  const [seenAt, setSeenAt] = useState<string | null>(null);
+  const [onlyNew, setOnlyNew] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -51,6 +61,15 @@ export function ExecRoom({ onEdit }: PageProps) {
     } catch (e: any) { setErr(e?.message || String(e)); }
   }, [backend]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let alive = true;
+    markSeenOnce(backend).then(prev => {
+      if (!alive) return;
+      setSeenAt(prev);
+      window.dispatchEvent(new Event('exec-seen')); // 메뉴 탭의 숫자를 지운다
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [backend]);
   // 파일을 첨부 칸 밖에 놓쳤을 때 브라우저가 그 파일을 열며 사이트를 떠나지 않게 막는다
   useEffect(() => {
     const stop = (e: DragEvent) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); };
@@ -87,13 +106,24 @@ export function ExecRoom({ onEdit }: PageProps) {
   const count = (k: Filter) => items.filter(i => k === 'all' || i.kind === k).length;
   const today = toISODate(new Date());
   const isDone = (i: ExecItem) => !!i.done_at || (i.kind === 'task' && taskById.get(i.task_id!)?.status === '완료');
+  const commentsOf = (id: string) => comments.filter(c => c.item_id === id);
+  const filesOf = (id: string) => files.filter(f => f.item_id === id);
+  // 새 글: 마지막으로 본 뒤 다른 분이 올린 것
+  const isNew = (at: string, by: string | null) => !!seenAt && at > seenAt && by !== me?.id;
+  const newOf = (i: ExecItem) => ({
+    item: isNew(i.created_at, i.created_by),
+    files: filesOf(i.id).filter(f => isNew(f.created_at, f.uploaded_by)).length,
+    comments: commentsOf(i.id).filter(c => isNew(c.created_at, c.author_id)).length,
+  });
+  const hasNew = (i: ExecItem) => { const n = newOf(i); return n.item || n.files > 0 || n.comments > 0; };
+  const newTotal = items.reduce((s, i) => { const n = newOf(i); return { item: s.item + Number(n.item), files: s.files + n.files, comments: s.comments + n.comments }; }, { item: 0, files: 0, comments: 0 });
+  const newSum = newTotal.item + newTotal.files + newTotal.comments;
   const shown = items
     .filter(i => filter === 'all' || i.kind === filter)
     .filter(i => !(hideDone && isDone(i)))
-    // 끝난 것은 아래로, 나머지는 최근 것부터 (DB 에서 이미 최근순)
-    .sort((a, b) => Number(isDone(a)) - Number(isDone(b)));
-  const commentsOf = (id: string) => comments.filter(c => c.item_id === id);
-  const filesOf = (id: string) => files.filter(f => f.item_id === id);
+    .filter(i => !onlyNew || hasNew(i))
+    // 끝난 것은 아래로, 새 글이 있는 것은 위로, 나머지는 최근 것부터 (DB 에서 이미 최근순)
+    .sort((a, b) => Number(isDone(a)) - Number(isDone(b)) || Number(hasNew(b)) - Number(hasNew(a)));
   const sharedTaskIds = new Set(items.filter(i => i.kind === 'task').map(i => i.task_id!));
 
   return (
@@ -115,7 +145,15 @@ export function ExecRoom({ onEdit }: PageProps) {
           ['memo', `안건·메모 ${count('memo')}`], ['link', `자료 ${count('link')}`],
         ]} />
         <Toggle on={hideDone} onChange={setHideDone}>끝난 것 숨기기</Toggle>
+        {newSum > 0 && <Toggle on={onlyNew} onChange={setOnlyNew}>새 것만</Toggle>}
       </div>
+      {newSum > 0 && (
+        <div className="exec-newbar">
+          <span className="exec-new">NEW</span>
+          <b>마지막으로 보신 뒤 새로 올라온 것 {newSum}건</b>
+          <span className="muted">{[newTotal.item && `글 ${newTotal.item}`, newTotal.files && `파일 ${newTotal.files}`, newTotal.comments && `댓글 ${newTotal.comments}`].filter(Boolean).join(' · ')}</span>
+        </div>
+      )}
 
       {shown.length === 0 && (
         <div className="card"><div className="empty">
@@ -132,8 +170,10 @@ export function ExecRoom({ onEdit }: PageProps) {
           const t = i.kind === 'task' ? taskById.get(i.task_id!) : undefined;
           const late = i.kind === 'todo' && !i.done_at && i.due_date && i.due_date < today;
           const taskLate = t && t.status !== '완료' && t.end_date && t.end_date < today;
+          const nw = newOf(i);
+          const anyNew = nw.item || nw.files > 0 || nw.comments > 0;
           return (
-            <div key={i.id} className={`card exec-card${open ? ' open' : ''}${isDone(i) ? ' done' : ''}`}>
+            <div key={i.id} className={`card exec-card${open ? ' open' : ''}${isDone(i) ? ' done' : ''}${anyNew ? ' has-new' : ''}`}>
               <div className="exec-head" onClick={() => setOpenId(open ? null : i.id)}>
                 {i.kind === 'todo' ? (
                   <button type="button" className={`exec-check${i.done_at ? ' on' : ''}`} disabled={!canWrite} aria-label={i.done_at ? '끝냄 취소' : '끝냄으로 표시'}
@@ -143,7 +183,7 @@ export function ExecRoom({ onEdit }: PageProps) {
                 ) : <span className={`badge exec-kind exec-${i.kind}`}>{EXEC_KIND_LABEL[i.kind]}</span>}
                 <div className="exec-main">
                   {i.kind === 'task' && t && t.mainTitle && t.mainTitle !== t.title && <div className="exec-group">{t.mainTitle}</div>}
-                  <div className="exec-title">{t ? t.title : i.title}</div>
+                  <div className="exec-title">{nw.item && <span className="exec-new">NEW</span>}{t ? t.title : i.title}</div>
                   <div className="exec-meta">
                     {i.kind === 'task' && (t ? <>
                       {t.assignee_id && <span className="who"><Avatar name={profileName(t.assignee_id)} color={colorOf(t.assignee_id)} size={18} />{profileName(t.assignee_id)}</span>}
@@ -155,8 +195,8 @@ export function ExecRoom({ onEdit }: PageProps) {
                     {i.kind === 'todo' && i.due_date && <span className={late ? 'exec-late' : ''}>마감 {mdDate(i.due_date)}{late ? ' · 지남' : ''}</span>}
                     {i.done_at && <span>끝냄 {md(i.done_at)}</span>}
                     {i.kind !== 'task' && <span>{profileName(i.created_by)} · {md(i.created_at)}</span>}
-                    {fs.length > 0 && <span className="exec-ccount">파일 {fs.length}</span>}
-                    {cs.length > 0 && <span className="exec-ccount">의견 {cs.length}</span>}
+                    {fs.length > 0 && <span className={`exec-ccount${nw.files ? ' fresh' : ''}`}>파일 {fs.length}{nw.files > 0 && ` · 새 ${nw.files}`}</span>}
+                    {cs.length > 0 && <span className={`exec-ccount${nw.comments ? ' fresh' : ''}`}>댓글 {cs.length}{nw.comments > 0 && ` · 새 ${nw.comments}`}</span>}
                   </div>
                 </div>
                 {i.url && <a className="chip" href={i.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>열기 ↗</a>}
@@ -173,7 +213,7 @@ export function ExecRoom({ onEdit }: PageProps) {
                   )}
                   {i.body && <div className="exec-text">{i.body}</div>}
                   {i.url && <div className="small"><a href={i.url} target="_blank" rel="noopener noreferrer">{i.url}</a></div>}
-                  <FilesBox files={fs} meId={me?.id} profileName={profileName} canUpload={canWrite}
+                  <FilesBox files={fs} meId={me?.id} profileName={profileName} canUpload={canWrite} isFresh={f => isNew(f.created_at, f.uploaded_by)}
                     onUpload={async list => {
                       let n = 0;
                       for (const f of list) { try { await backend.uploadExecFile(i.id, f); n++; } catch (e: any) { toast('올리지 못함: ' + (e?.message || e)); } }
@@ -191,10 +231,10 @@ export function ExecRoom({ onEdit }: PageProps) {
                     onDelete={f => { if (confirm(`「${f.name}」 파일을 지울까요?`)) act(() => backend.deleteExecFile(f), '파일을 지웠습니다'); }} />
                   <div className="exec-comments">
                     {cs.map(c => (
-                      <div key={c.id} className="exec-comment">
+                      <div key={c.id} className={`exec-comment${isNew(c.created_at, c.author_id) ? ' fresh' : ''}`}>
                         <Avatar name={profileName(c.author_id)} color={colorOf(c.author_id)} size={22} />
                         <div className="exec-cbody">
-                          <div className="small"><b>{profileName(c.author_id)}</b> <span className="muted">{md(c.created_at)} {hm(c.created_at)}</span>
+                          <div className="small"><b>{profileName(c.author_id)}</b> <span className="muted">{md(c.created_at)} {hm(c.created_at)}</span>{isNew(c.created_at, c.author_id) && <span className="exec-new sm">새 댓글</span>}
                             {c.author_id === me?.id && <button type="button" className="exec-cdel" onClick={() => { if (confirm('이 댓글을 지울까요?')) act(() => backend.deleteExecComment(c.id)); }}>지우기</button>}
                           </div>
                           <div className="exec-text">{c.body}</div>
@@ -237,8 +277,8 @@ export function ExecRoom({ onEdit }: PageProps) {
   );
 }
 
-function FilesBox({ files, meId, profileName, canUpload, onUpload, onOpen, onDelete }: {
-  files: ExecFile[]; meId?: string; profileName: (id: string | null) => string; canUpload: boolean;
+function FilesBox({ files, meId, profileName, canUpload, isFresh, onUpload, onOpen, onDelete }: {
+  files: ExecFile[]; meId?: string; profileName: (id: string | null) => string; canUpload: boolean; isFresh: (f: ExecFile) => boolean;
   onUpload: (list: File[]) => Promise<void>; onOpen: (f: ExecFile) => void; onDelete: (f: ExecFile) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -256,6 +296,7 @@ function FilesBox({ files, meId, profileName, canUpload, onUpload, onOpen, onDel
         <div key={f.id} className="exec-file">
           <button type="button" className="exec-fname" onClick={() => onOpen(f)} title="받기">{Icon.download}<span>{f.name}</span></button>
           <span className="small muted">{sizeText(f.size)} · {profileName(f.uploaded_by)} {md(f.created_at)}</span>
+          {isFresh(f) && <span className="exec-new sm">새 파일</span>}
           {/* 지우기는 올린 분만 (DB 에서도 올린 분만 지울 수 있다) */}
           {f.uploaded_by === meId && <button type="button" className="btn btn-sm btn-danger exec-fdel" onClick={() => onDelete(f)}>삭제</button>}
         </div>

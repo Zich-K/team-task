@@ -165,8 +165,12 @@ const EXEC_WRITER = 'p5';
 const writerOnly = () => { if (DEMO_PROFILE_ID !== EXEC_WRITER) throw new Error('대표님은 조회와 댓글만 할 수 있습니다'); };
 /** 예시 첨부 파일 내용 (브라우저 메모리에만) */
 const execBlobs = new Map<string, Blob>();
+/** 예시: 분마다 '마지막으로 본 때' — 대표님은 그저께 낮, 실장님은 어제 아침에 본 것으로 (새 글 표시가 보이게) */
+const execSeen = new Map<string, string>();
 function makeExec(today: Date, tasks: Task[]): { execItems: ExecItem[]; execComments: ExecComment[]; execFiles: ExecFile[] } {
   const at = (d: number, h = 9) => new Date(addDays(today, d).getTime() + h * 3600e3).toISOString();
+  execSeen.set('p4', at(-2, 12));
+  execSeen.set('p5', at(-1, 9));
   const base = { task_id: null, body: '', url: '', assignee_id: null, due_date: null, done_at: null, deleted_at: null };
   // 실장님이 골라 공유한 팀 업무 2건
   const open = tasks.filter(t => t.status !== '완료');
@@ -358,6 +362,20 @@ export const demoBackend: Backend = {
       db.execItems.unshift({ id: uid(), kind: 'task', task_id: t.id, title: t.title, body: '', url: '', assignee_id: null, due_date: null,
         done_at: null, created_by: DEMO_PROFILE_ID, created_at: now(), updated_at: now(), deleted_at: null });
     }
+  },
+  async execMarkSeen() {
+    if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return null;
+    const prev = execSeen.get(DEMO_PROFILE_ID) ?? null;
+    execSeen.set(DEMO_PROFILE_ID, now());
+    return prev;
+  },
+  async execUnreadCount() {
+    if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return 0;
+    const me = DEMO_PROFILE_ID, since = execSeen.get(me) || '';
+    const live = new Set(db.execItems.filter(i => !i.deleted_at).map(i => i.id));
+    return db.execItems.filter(i => live.has(i.id) && i.created_by !== me && i.created_at > since).length
+      + db.execComments.filter(c => live.has(c.item_id) && c.author_id !== me && c.created_at > since).length
+      + db.execFiles.filter(f => live.has(f.item_id) && f.uploaded_by !== me && f.created_at > since).length;
   },
   async execSharedItemId(taskId) {
     if (!EXEC_MEMBERS.includes(DEMO_PROFILE_ID)) return null;

@@ -66,6 +66,10 @@ export interface Backend {
   exposeTasks(tasks: { id: string; title: string }[]): Promise<void>;
   /** 이 업무가 공유돼 있으면 그 공유 글 id (명단 밖이면 항상 null) */
   execSharedItemId(taskId: string): Promise<string | null>;
+  /** 공유 메뉴를 지금 봤다고 기록하고, 그 전에 마지막으로 본 때를 돌려준다 (그 뒤 것 = 새 글) */
+  execMarkSeen(): Promise<string | null>;
+  /** 마지막으로 본 뒤 다른 분이 올린 글·파일·댓글 수 (메뉴 탭 숫자) */
+  execUnreadCount(): Promise<number>;
   setExecDone(id: string, done: boolean): Promise<void>;
   /** 지우기 / 팀 업무는 공유 해제 (원래 업무는 그대로) */
   deleteExecItem(id: string): Promise<void>;
@@ -287,6 +291,15 @@ export const supabaseBackend: Backend = {
   },
   async exposeTasks(tasks) {
     if (tasks.length) must(await supabase.from('exec_items').insert(tasks.map(t => ({ kind: 'task', task_id: t.id, title: t.title.trim() || '(이름 없는 업무)' }))));
+  },
+  // 0023 적용 전 DB 에서는 함수가 없어도 화면이 그대로 돌게 (새 글 표시만 빠짐)
+  async execMarkSeen() {
+    const { data, error } = await supabase.rpc('exec_mark_seen');
+    return error ? null : ((data as string | null) ?? null);
+  },
+  async execUnreadCount() {
+    const { data, error } = await supabase.rpc('exec_unread_count');
+    return error ? 0 : Number(data) || 0;
   },
   async execSharedItemId(taskId) {
     const { data, error } = await supabase.from('exec_items').select('id').eq('task_id', taskId).is('deleted_at', null).maybeSingle();
